@@ -5,16 +5,6 @@ import android.util.Log;
 import java.util.ArrayList;
 import java.util.Random;
 
-/**
- * Pandora / Classic 模式：按原版 1080x1920 截图还原的 640x960 布局。
- * Pandora：顶部秋叶栏 + 计时表 + 底部 LEVEL 栏，2 分钟收集字母宝箱。
- * Classic：天空草地 + 木栅栏棋盘 + 树形进度条，无计时，鸟群堆到顶部结束。
- *
- * 动态模型：每只鸟是独立对象（唯一 id），逻辑格坐标与视觉位置分离；
- * 视觉位置用弹簧插值追向逻辑格 —— 下落、升行、交换、回弹共用同一套补间，
- * 目标随时可改而不会瞬移。
- * 消除流程：标记 -> 0.15s 放大+白闪 -> 压实 -> 0.20s 下落 -> 连锁判定。
- */
 public class PandoraScene extends Scene {
     private static final String PLIST_CHAR = "Images/character/Character_RETINA.plist";
     private static final String PLIST_FRONT = "Images/stage_pandora/pandora_front_RETINA.plist";
@@ -35,15 +25,12 @@ public class PandoraScene extends Scene {
     private static final float CELL = 90f;
     private static final float GRID_LEFT = 50f;
 
-    /** 鸟的基础绘制倍率：100px 原图铺进 90px 格，相邻轻微重叠，复现原版密排。 */
     private static final float BIRD_BASE = 1.08f;
 
-    /** 弹簧参数：ω≈27、ζ≈0.49，落位有轻微回弹；速度上限避免长距离下落像瞬移。 */
     private static final float SPRING_K = 720f;
     private static final float SPRING_D = 26f;
     private static final float MAX_FALL_SPEED = 880f;
 
-    /** 消除各阶段时长（秒）。 */
     private static final float CLEAR_DUR = 0.15f;
     private static final float FALL_DUR = 0.20f;
     private static final float SWAP_DUR = 0.14f;
@@ -80,23 +67,21 @@ public class PandoraScene extends Scene {
     private Region[] stars = new Region[3];
     private Region[] firebirds = new Region[12];
 
-    // ---------------------------------------------------------------- 棋盘
     private final Bird[][] grid = new Bird[COLS][ROWS];
     private int nextBirdId = 1;
     private final Random rnd = new Random();
 
-    /** 一只鸟/宝箱：逻辑格 + 独立的视觉位置。 */
     private static class Bird {
         int id;
-        int val;        // 0..7 普通鸟；100+ 字母宝箱；200+ Power Bird
-        int gx, gy;     // 逻辑格
-        float x, y;     // 视觉中心
-        float vx, vy;   // 弹簧速度
-        float seed;     // 抖动相位
+        int val;
+        int gx, gy;
+        float x, y;
+        float vx, vy;
+        float seed;
         boolean dying;
-        float dieT;     // 0..1
-        float pop;      // 生成/变身时的弹一下（1 -> 0）
-        float flash;    // 重排等瞬时白闪（1 -> 0）
+        float dieT;
+        float pop;
+        float flash;
 
         Bird(int id, int val, int gx, int gy, float x, float y) {
             this.id = id;
@@ -109,19 +94,16 @@ public class PandoraScene extends Scene {
         }
     }
 
-    // ---------------------------------------------------------------- 阶段机
     private int phase = PH_IDLE;
     private float phaseT;
     private int chain;
     private final ArrayList<int[]> pendingPowers = new ArrayList<>();
 
-    // ---------------------------------------------------------------- 交换
-    private int swapPhase;   // 0 空闲 / 1 换过去 / 2 弹回来
+    private int swapPhase;
     private float swapT;
     private boolean swMatch;
     private int swX1, swY1, swX2, swY2;
 
-    // ---------------------------------------------------------------- 计时与分数
     private float riseTimer;
     private boolean dangerPending;
     private float dangerTimer;
@@ -140,7 +122,6 @@ public class PandoraScene extends Scene {
     private int state = PLAY;
     private float overT;
 
-    // ---------------------------------------------------------------- 输入
     private int selX = -1, selY = -1;
     private float dragX, dragY;
     private boolean dragging;
@@ -150,14 +131,12 @@ public class PandoraScene extends Scene {
     private float hintTimer;
     private int hoverX = -1, hoverY = -1;
 
-    // ---------------------------------------------------------------- 死局处理
     private float fixTimer;
     private int fixTries;
     private float shuffleT = -1f;
     private boolean shuffleChanged;
     private float shuffleFlash;
 
-    // ---------------------------------------------------------------- 特效
     private float shakeT;
     private final ArrayList<Popup> mPopups = new ArrayList<>();
     private final ArrayList<Particle> mParticles = new ArrayList<>();
@@ -204,7 +183,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 分数飘字：弹入 -> 上浮 -> 淡出。 */
     private static class Popup {
         float x, y, t, life;
         int value;
@@ -260,7 +238,6 @@ public class PandoraScene extends Scene {
                 comboText[i] = assets.get(PLIST_COMBO, "pandora_combo_combo_" + (i + 1) + "@2x.png");
             }
         }
-        // 结算面板的分数：两种模式都用银色大数字（Classic 之前漏加载导致 TOTAL SCORE 空白）
         for (int i = 0; i < 10; i++) {
             scoreFont[i] = assets.get(PLIST_NUMBERS, "pandora_score_c_a" + i + "@2x.png");
         }
@@ -294,8 +271,6 @@ public class PandoraScene extends Scene {
         reset();
         Log.i("BirzzleRemake", "PandoraScene started");
     }
-
-    // ================================================================ 初始化
 
     private void reset() {
         for (int x = 0; x < COLS; x++) {
@@ -341,7 +316,6 @@ public class PandoraScene extends Scene {
         shuffleChanged = false;
         shuffleFlash = 0f;
         Audio.bgm(classic ? "Sounds/BGM/Play_bgm_long.mp3" : "Sounds/BGM/pandora_bgm.mp3");
-        // 开局必须保证有解，否则会立刻触发兜底升行，起手就多一行
         int tries = 0;
         do {
             for (int x = 0; x < COLS; x++) {
@@ -364,7 +338,6 @@ public class PandoraScene extends Scene {
                 grid[x][y] = newBird(randomSafe(x, y), x, y);
             }
         }
-        // 字母宝箱：Pandora 模式随机放在中间层的某个格子里
         if (!classic) {
             int lx = rnd.nextInt(COLS);
             int ly = rows - h + 1 + rnd.nextInt(Math.max(1, h - 1));
@@ -387,8 +360,6 @@ public class PandoraScene extends Scene {
         }
         return rnd.nextInt(COLORS);
     }
-
-    // ================================================================ 更新
 
     @Override
     public void update(float dt) {
@@ -431,7 +402,6 @@ public class PandoraScene extends Scene {
                     swapPhase = 0;
                     startResolve();
                 } else {
-                    // 无效交换：反向 tween 回弹（弹簧带一点过冲，手感更接近原版）
                     doSwap(swX1, swY1, swX2, swY2);
                     swapPhase = 2;
                     swapT = 0f;
@@ -458,7 +428,6 @@ public class PandoraScene extends Scene {
                             + " -> " + hintMove[2] + "," + hintMove[3]);
                 }
             }
-            // 死局兜底：优先顶一行新鸟上来（原版就是靠新鸟制造机会），顶两次还不行才重排
             if (fixTimer > 0) {
                 fixTimer -= dt;
                 if (fixTimer <= 0) {
@@ -497,7 +466,6 @@ public class PandoraScene extends Scene {
             }
         }
 
-        // 危险度：贴着顶部就一直告警；堆满后 2.5 秒内没降下来就结束
         if (classic) {
             if (maxH() >= rows && !topAlertPlayed) {
                 topAlertPlayed = true;
@@ -516,7 +484,6 @@ public class PandoraScene extends Scene {
             }
         }
 
-        // 升行节奏跟着棋盘密度走：棋盘越空顶得越快，避免“消完一大片只能干等”
         float interval = riseInterval();
         if (!busy) {
             riseTimer += dt;
@@ -529,7 +496,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 棋盘密度（0..1）。 */
     private float density() {
         return totalBirds() / (float) (COLS * rows);
     }
@@ -542,10 +508,6 @@ public class PandoraScene extends Scene {
         return n;
     }
 
-    /**
-     * 升行间隔：棋盘正常密度时保持原来的基础间隔（Classic 12s / Pandora 15s）；
-     * 只有明显变空时才加速（最快 2.4s / 3s），避免“消完一大片只能干等十几秒”。
-     */
     private float riseInterval() {
         float base = classic ? 12f : 15f;
         float fast = classic ? 2.4f : 3.0f;
@@ -556,7 +518,6 @@ public class PandoraScene extends Scene {
         return fast + (base - fast) * k;
     }
 
-    /** 消除 -> 下落 -> 连锁 的阶段推进。 */
     private void updatePhase(float dt) {
         if (phase == PH_CLEAR) {
             phaseT += dt;
@@ -581,7 +542,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 弹簧积分：视觉位置追向逻辑格，带速度上限和落位吸附。 */
     private void updateBirds(float dt) {
         float remain = dt;
         int guard = 0;
@@ -635,8 +595,6 @@ public class PandoraScene extends Scene {
         return true;
     }
 
-    // ================================================================ 消除
-
     private void startResolve() {
         if (phase != PH_IDLE) return;
         chain = 0;
@@ -672,11 +630,9 @@ public class PandoraScene extends Scene {
         }
         if (popN > 0) mPopups.add(new Popup(popX / popN, popY / popN, gained));
 
-        // 4 连及以上：记录 Power Bird 生成点（等压实后再放）
         pendingPowers.clear();
         pendingPowers.addAll(mBigGroups);
 
-        // 相邻的字母宝箱一并收走
         for (int x = 0; x < COLS; x++) {
             for (int y = 0; y < rows; y++) {
                 Bird b = grid[x][y];
@@ -708,7 +664,6 @@ public class PandoraScene extends Scene {
         Audio.sfx("Bird_remove.ogg");
     }
 
-    /** 清掉濒死鸟并向底部压实（不补鸟，新鸟只从定时升行进入）。 */
     private void applyClear() {
         for (int x = 0; x < COLS; x++) {
             int write = rows - 1;
@@ -769,7 +724,6 @@ public class PandoraScene extends Scene {
         }
         if (chain > 0) {
             ensurePlayable();
-            // 刚消掉一大片：把升行计时往前推，新鸟尽快补位（不然玩家只能干等）
             if (density() < 0.30f) {
                 riseTimer = Math.max(riseTimer, riseInterval() - 0.45f);
             }
@@ -788,7 +742,6 @@ public class PandoraScene extends Scene {
         return false;
     }
 
-    /** 分层特效：每只鸟一团白雾 + 星星；整组一颗大闪光；4 连火鸟。 */
     private void spawnClearFx(boolean[][] remove, ArrayList<int[]> powers) {
         int total = 0;
         for (int x = 0; x < COLS; x++) {
@@ -818,7 +771,6 @@ public class PandoraScene extends Scene {
                 }
             }
         }
-        // 整组的大团白雾（让 3 连也有明显的爆开感）
         if (total >= 3) {
             float ax = 0, ay = 0;
             int n = 0;
@@ -853,7 +805,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 点击/拖动 power bird，引爆目标周围的 3×3。 */
     private void powerBlast(int cx, int cy) {
         boolean[][] remove = new boolean[COLS][ROWS];
         int count = 0;
@@ -895,9 +846,6 @@ public class PandoraScene extends Scene {
         Audio.sfx("Bird_remove.ogg");
     }
 
-    // ================================================================ 升行
-
-    /** 定时从底部升上一行：整列上移一格，新的鸟从棋盘下方弹入。 */
     private void riseRows() {
         if (dangerPending) return;
         if (classic && maxH() >= rows) {
@@ -916,7 +864,6 @@ public class PandoraScene extends Scene {
                 if (grid[x][y] != null) grid[x][y].gy = y;
             }
             Bird nb = newBird(rnd.nextInt(COLORS), x, rows - 1);
-            // 从棋盘下沿之外弹入，弹簧会把它带到位
             nb.y = cellCy(rows - 1) + CELL * 1.25f;
             nb.vy = -120f;
             grid[x][rows - 1] = nb;
@@ -925,15 +872,12 @@ public class PandoraScene extends Scene {
         if (moved) {
             shakeT = Math.max(shakeT, 0.35f);
             Audio.sfx("Bird_add.ogg");
-            // 棋盘还很空：紧接着再顶一行，快速补到能正常玩的密度
             if (density() < 0.34f) {
                 riseTimer = Math.max(riseTimer, riseInterval() - 1.1f);
             }
             if (hasMatch()) startResolve();
         }
     }
-
-    // ================================================================ 绘制
 
     @Override
     public void draw(Gfx g) {
@@ -944,7 +888,6 @@ public class PandoraScene extends Scene {
         float shY = shakeT > 0 ? (float) Math.cos(mTime * 47f) * 4f * shakeT : 0f;
         float shScale = shuffleScale();
 
-        // 1) 普通鸟
         for (int y = 0; y < rows; y++) {
             for (int x = 0; x < COLS; x++) {
                 Bird b = grid[x][y];
@@ -970,7 +913,6 @@ public class PandoraScene extends Scene {
                 boolean hint = hintMove != null &&
                         ((x == hintMove[0] && y == hintMove[1]) || (x == hintMove[2] && y == hintMove[3]));
                 if (hint) {
-                    // 原版提示：鸟身上一圈白色放射状爆闪，而不是左右抖
                     float pulse = 0.5f + 0.5f * (float) Math.sin(mTime * 8f);
                     sc *= 1.05f + 0.05f * pulse;
                     if (glowCloud != null) {
@@ -991,7 +933,6 @@ public class PandoraScene extends Scene {
             }
         }
 
-        // 2) 正在消除的鸟（顶层，放大 + 白闪 + 抖动）
         for (int y = 0; y < rows; y++) {
             for (int x = 0; x < COLS; x++) {
                 Bird b = grid[x][y];
@@ -1000,7 +941,6 @@ public class PandoraScene extends Scene {
             }
         }
 
-        // 3) 选中 / 拖拽中的鸟
         if (selX >= 0 && selY >= 0 && grid[selX][selY] != null) {
             Bird b = grid[selX][selY];
             float cx = dragging ? dragX : cellCx(selX) + shX;
@@ -1017,7 +957,6 @@ public class PandoraScene extends Scene {
             drawBirdValue(g, b, cx, cy, sc, sc, 1f);
         }
 
-        // 重排时的一次全屏白闪，盖住“颜色被换掉”的瞬间
         if (shuffleFlash > 0f) {
             g.setAdditive(true);
             g.drawTint(assets.white(), 0, 0, 640, 960, 0.26f * shuffleFlash, 1f, 1f, 1f);
@@ -1051,7 +990,6 @@ public class PandoraScene extends Scene {
         else if (state == OVER) drawGameOver(g);
     }
 
-    /** 单只鸟的绘制（普通鸟/字母/Power 三种）。 */
     private void drawBirdValue(Gfx g, Bird b, float cx, float cy, float sx, float sy, float alpha) {
         float v = Math.abs(b.vy);
         float stretch = Math.min(0.09f, v / 9000f);
@@ -1068,7 +1006,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 鸟身上叠一层加法白色，用于重排换色瞬间的提亮。 */
     private void drawWhiteFlash(Gfx g, Bird b, float cx, float cy, float sc, float amount) {
         int val = b.val;
         if (val < 0 || val >= birds.length || birds[val] == null) return;
@@ -1079,7 +1016,6 @@ public class PandoraScene extends Scene {
         g.setAdditive(false);
     }
 
-    /** 消除中的鸟：先撑大再缩没，同时叠加白色闪光和云雾。 */
     private void drawDying(Gfx g, Bird b, float cx, float cy) {
         float k = b.dieT;
         float s;
@@ -1105,7 +1041,6 @@ public class PandoraScene extends Scene {
             g.setAdditive(false);
         }
         drawBirdValue(g, b, px, py, s, s, a);
-        // 白色闪光叠在鸟身上，模拟原版“闪白再消失”
         if (k < 0.55f && b.val < POWER_BASE) {
             int val = b.val;
             if (val >= 0 && val < birds.length) {
@@ -1178,7 +1113,6 @@ public class PandoraScene extends Scene {
         if (additiveOn) g.setAdditive(false);
     }
 
-    /** 分数飘字：白描边 -> 粉色字，弹入后上浮淡出。 */
     private void drawPopups(Gfx g) {
         for (Popup p : mPopups) {
             float k = Math.min(1f, p.t / 1.05f);
@@ -1207,8 +1141,6 @@ public class PandoraScene extends Scene {
         return 1f + c3 * u * u * u + c * u * u;
     }
 
-    // ================================================================ HUD
-
     private void drawPandoraHud(Gfx g) {
         if (menubar != null) g.draw(menubar, 0, 0, 640, 144, 1f);
         if (gaugeWhite != null) g.draw(gaugeWhite, 200, 862, 232, 46, 1f);
@@ -1235,7 +1167,6 @@ public class PandoraScene extends Scene {
         drawNumberRight(g, menuScoreFont, Integer.toString(score), 610, 42, 1.15f, 1f);
     }
 
-    /** Classic 顶部树形条 = 鸟群高度/危险度，越接近顶部越满、变红告警。 */
     private void drawTreeGauge(Gfx g) {
         if (gaugeBar == null) return;
         int hgt = maxH();
@@ -1260,7 +1191,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 时间条：白色部分从左侧延伸到计时徽章，随剩余时间缩短。 */
     private void drawGaugeFill(Gfx g, float badgeCx) {
         if (gauge == null) return;
         float fullX = 70f, fullW = 500f;
@@ -1277,7 +1207,6 @@ public class PandoraScene extends Scene {
         g.draw(r, fullX, 164, fillW, 28, 1f);
     }
 
-    /** 危险提示：棋盘顶部红带 + 全屏红闪 + 边框告警；满格时更急。 */
     private void drawDanger(Gfx g) {
         int h = maxH();
         boolean topRow = h >= rows - 1;
@@ -1290,13 +1219,11 @@ public class PandoraScene extends Scene {
         Region grad = alertGrad;
         if (grad != null) {
             float a = dangerPending ? 0.55f + 0.35f * pulse : 0.20f + 0.22f * pulse;
-            // 压在最上面那一行鸟身上，直观表示“鸟已经堆到这里”
             g.draw(grad, -20, topY - 12, 680, 96, a);
             if (dangerPending) {
                 g.draw(grad, -20, gridBottom - 40, 680, 100, a * 0.85f);
             }
         }
-        // 棋盘左右红边，强化“要满出来了”
         if (dangerPending) {
             float a = 0.35f + 0.35f * pulse;
             Region wp = assets.white();
@@ -1329,7 +1256,6 @@ public class PandoraScene extends Scene {
 
     private void drawScore(Gfx g) {
         String s = Integer.toString(score);
-        // 顶栏右上角的黑色记分窗：x 489..624、y 16..61，文字居中
         float scale = 0.50f;
         float w = measure(scoreFont, s, scale);
         drawNumberLeft(g, scoreFont, s, 556f - w / 2f, 20f, scale, 1f);
@@ -1416,7 +1342,6 @@ public class PandoraScene extends Scene {
 
     private void drawGameOver(Gfx g) {
         Region wp = assets.white();
-        // Pandora 先单独亮 TIME UP，再淡入结算面板，避免两块字叠在一起
         boolean showTimeUp = !classic && overT < 1.0f;
         float fadeStart = showTimeUp ? 0.85f : 0.40f;
         float fade = Math.min(1f, Math.max(0f, (overT - fadeStart) / 0.30f));
@@ -1454,8 +1379,6 @@ public class PandoraScene extends Scene {
         drawNumberLeft(g, font, s, rightX - w, topY, scale, alpha);
     }
 
-    // ================================================================ 输入
-
     @Override
     public Scene onTouch(int action, float x, float y) {
         if (state == OVER) {
@@ -1474,14 +1397,14 @@ public class PandoraScene extends Scene {
         }
         if (state == PAUSED) {
             if (action != 1) return null;
-            if (y >= 385 && y <= 465) { // RESUME
+            if (y >= 385 && y <= 465) {
                 Audio.sfx("buttonclick.ogg");
                 Audio.resumeBgm();
                 state = PLAY;
-            } else if (y >= 490 && y <= 570) { // RESTART
+            } else if (y >= 490 && y <= 570) {
                 Audio.sfx("buttonclick.ogg");
                 reset();
-            } else if (y >= 595 && y <= 675) { // QUIT
+            } else if (y >= 595 && y <= 675) {
                 Audio.sfx("buttonclick.ogg");
                 return new MenuScene();
             }
@@ -1490,7 +1413,7 @@ public class PandoraScene extends Scene {
 
         boolean busy = phase != PH_IDLE || swapPhase != 0;
 
-        if (action == 0) { // DOWN
+        if (action == 0) {
             idleTime = 0f;
             hintMove = null;
             hintTimer = 0f;
@@ -1511,7 +1434,7 @@ public class PandoraScene extends Scene {
                 dragY = y;
                 dragging = false;
             }
-        } else if (action == 2) { // MOVE
+        } else if (action == 2) {
             if (selX >= 0) {
                 dragX = x;
                 dragY = y;
@@ -1527,7 +1450,7 @@ public class PandoraScene extends Scene {
                     hoverY = -1;
                 }
             }
-        } else if (action == 1) { // UP
+        } else if (action == 1) {
             if (selX < 0) return null;
             if (busy) {
                 selX = -1;
@@ -1579,8 +1502,6 @@ public class PandoraScene extends Scene {
         return rows - 1 - (int) ((gridBottom - vy) / CELL);
     }
 
-    // ================================================================ 逻辑
-
     private void doSwap(int x1, int y1, int x2, int y2) {
         Bird a = grid[x1][y1];
         Bird b = grid[x2][y2];
@@ -1614,17 +1535,11 @@ public class PandoraScene extends Scene {
         return m;
     }
 
-    /**
-     * 死局兜底。原版在模拟器上静止 39 秒棋盘一格不动，说明它主要靠消除驱动变化，
-     * 不会出现“换色重排”这种突兀表现。这里改成：没有可消交换时，先让新一行从底部顶上来
-     * （玩家熟悉的正向动作），顶不动（棋盘已满）才做带动画的重排。
-     */
     private void ensurePlayable() {
         if (findHintMove() != null) return;
         fixTimer = 0.5f;
     }
 
-    /** 重排：0.34s 收拢 → 换色 + 全屏白闪 → 0.28s 弹回。 */
     private void startShuffle() {
         if (shuffleT >= 0) return;
         shuffleT = 0f;
@@ -1663,7 +1578,6 @@ public class PandoraScene extends Scene {
         }
     }
 
-    /** 重排过程中整盘鸟的缩放：先收拢再带一点过冲弹回。 */
     private float shuffleScale() {
         if (shuffleT < 0) return 1f;
         if (shuffleT < 0.34f) {

@@ -6,7 +6,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
-/** 极简 GLES2 精灵批渲染器：单纹理批量绘制。 */
 public class Gfx {
     public static final float VW = 640f;
     public static final float VH = 960f;
@@ -64,24 +63,20 @@ public class Gfx {
     public void end() {
     }
 
-    /** 切换加法混合：白色云雾/星光叠加时会明显提亮，用来做闪光、火鸟、爆炸。 */
     public void setAdditive(boolean on) {
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,
                 on ? GLES20.GL_ONE : GLES20.GL_ONE_MINUS_SRC_ALPHA);
     }
 
-    /** 绘制图集区域（虚拟坐标，y 向下）。 */
     public void draw(Region r, float x, float y, float w, float h, float alpha) {
         draw(r, x, y, w, h, alpha, false, false);
     }
 
-    /** 支持水平/垂直翻转的绘制。 */
     public void draw(Region r, float x, float y, float w, float h, float alpha,
                      boolean flipX, boolean flipY) {
         drawColor(r, x, y, w, h, 1f, 1f, 1f, alpha, flipX, flipY);
     }
 
-    /** 带颜色乘算的绘制（用于把白色字染成深色）。 */
     public void drawTint(Region r, float x, float y, float w, float h, float alpha,
                          float cr, float cg, float cb) {
         drawColor(r, x, y, w, h, cr, cg, cb, alpha, false, false);
@@ -102,7 +97,6 @@ public class Gfx {
         float v0 = flipY ? r.v1 : r.v0;
         float v1 = flipY ? r.v0 : r.v1;
         mBuf.clear();
-        // tri strip: (x,y) (x+w,y) (x,y+h) (x+w,y+h)
         put(x, y, u0, v0);
         put(x + w, y, u1, v0);
         put(x, y + h, u0, v1);
@@ -118,7 +112,6 @@ public class Gfx {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
     }
 
-    /** 居中绘制，宽高按 originalWidth/Height。 */
     public void drawCentered(Region r, float cx, float cy, float scale, float alpha) {
         if (r == null) return;
         float w = r.ow * scale;
@@ -126,7 +119,6 @@ public class Gfx {
         draw(r, cx - w / 2f, cy - h / 2f, w, h, alpha);
     }
 
-    /** 居中绘制，X/Y 独立缩放（下落拉伸、消除压扁用）。 */
     public void drawCentered2(Region r, float cx, float cy, float sx, float sy, float alpha) {
         if (r == null) return;
         float w = r.ow * sx;
@@ -139,7 +131,6 @@ public class Gfx {
     }
 
     private static void ortho(float[] m, float l, float r, float b, float t) {
-        // 注意：这里传入上边界为 0、下边界为 VH（y 向下）
         for (int i = 0; i < 16; i++) m[i] = 0f;
         m[0] = 2f / (r - l);
         m[5] = 2f / (t - b);

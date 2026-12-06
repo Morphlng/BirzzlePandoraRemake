@@ -2,10 +2,6 @@ package com.birzzle.remake;
 
 import android.util.Log;
 
-/**
- * 主菜单：按原版 1080x1920 截图反推的 640x960 虚拟坐标布局。
- * 背景由分层图集拼合：天空 + 草地栅栏 + 左右树叶 + 底部树丛。
- */
 public class MenuScene extends Scene {
     private static final String PLIST_MENU = "Images/main_menu/mainmenu_a_RETINA.plist";
     private static final String PLIST_BUTTONS = "Images/main_menu/mainmenu_b_RETINA.plist";
@@ -61,17 +57,11 @@ public class MenuScene extends Scene {
 
     @Override
     public void draw(Gfx g) {
-        // 1. 天空（640x760）
         if (sky != null) g.draw(sky, 0, 0, 640, 760, 1f);
-        // 2. 底部草地+栅栏（640x328，贴底）
         if (grass != null) g.draw(grass, 0, 632, 640, 328, 1f);
-        // 3. 左侧树叶
         if (treesA != null) g.draw(treesA, 0, 0, 276, 568, 1f);
-        // 4. 右侧树叶（水平镜像）
         if (treesA != null) g.draw(treesA, 364, 0, 276, 568, 1f, true, false);
-        // 5. 顶部树冠（右上）
         if (treesB != null) g.draw(treesB, 280, 0, 360, 306, 1f);
-        // 6. 底部树丛（垂直镜像，右下）
         if (treesB != null) g.draw(treesB, 280, 654, 360, 306, 1f, false, true);
 
         if (title != null) {

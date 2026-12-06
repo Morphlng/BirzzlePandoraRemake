@@ -1,0 +1,127 @@
+// Reports how much comment debt the sources carry, and how far it drifted since the last
+// cleanup. It never fails the build: writing comments while you work is fine, the point is to
+// see the pile grow and sweep it every so often with .agents/skills/delete-comment.
+//
+//   ./gradlew commentReport     # per-file counts + drift since the last cleanup
+//   ./gradlew commentBaseline   # snapshot current counts after a cleanup
+//
+// config/comment-baseline.txt is that snapshot, not a limit.
+
+def commentLines(File file) {
+    def hits = []
+    boolean inBlock = false
+    def lines = file.getText('UTF-8').split('\n', -1)
+    for (int ln = 0; ln < lines.length; ln++) {
+        String line = lines[ln]
+        boolean saw = false
+        boolean inStr = false
+        boolean inChr = false
+        for (int i = 0; i < line.length(); i++) {
+            int c = (int) line.charAt(i)
+            int n = (i + 1 < line.length()) ? (int) line.charAt(i + 1) : 0
+            if (inBlock) {
+                saw = true
+                if (c == 42 && n == 47) {
+                    inBlock = false
+                    i++
+                }
+                continue
+            }
+            if (inStr) {
+                if (c == 92) i++
+                else if (c == 34) inStr = false
+                continue
+            }
+            if (inChr) {
+                if (c == 92) i++
+                else if (c == 39) inChr = false
+                continue
+            }
+            if (c == 34) { inStr = true; continue }
+            if (c == 39) { inChr = true; continue }
+            if (c == 47 && n == 47) { saw = true; break }
+            if (c == 47 && n == 42) { inBlock = true; saw = true; i++ }
+        }
+        if (saw) hits << (ln + 1)
+    }
+    hits
+}
+
+def baselineFile = rootProject.file('config/comment-baseline.txt')
+
+def readBaseline = {
+    def map = [:]
+    if (baselineFile.exists()) {
+        baselineFile.eachLine('UTF-8') { raw ->
+            def line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#')) return
+            int sep = line.lastIndexOf(':')
+            if (sep <= 0) return
+            map[line.substring(0, sep)] = (line.substring(sep + 1).trim() as int)
+        }
+    }
+    map
+}
+
+def scan = {
+    def entries = []
+    fileTree('src/main/java') { include '**/*.java' }.files.sort { it.path }.each { File f ->
+        def rel = rootProject.relativePath(f).replace('\\', '/')
+        entries << [path: rel, name: f.name, count: commentLines(f).size()]
+    }
+    entries
+}
+
+tasks.register('commentReport') {
+    group = 'reporting'
+    description = 'Prints comment debt per file. Informational only, never fails.'
+
+    doLast {
+        def baseline = readBaseline()
+        def all = scan()
+        int total = all.inject(0) { acc, e -> acc + e.count } as int
+        int baseTotal = baseline.values().inject(0) { acc, v -> acc + v } as int
+
+        logger.lifecycle('')
+        if (total == 0) {
+            logger.lifecycle('comment debt: none')
+            if (baseTotal > 0) {
+                logger.lifecycle("baseline still records ${baseTotal} line(s) - run ./gradlew commentBaseline")
+            }
+            logger.lifecycle('')
+            return
+        }
+        logger.lifecycle("comment debt: ${total} line(s)")
+        def drift = total - baseTotal
+        if (drift != 0) {
+            logger.lifecycle("since last cleanup: ${drift > 0 ? '+' : ''}${drift}")
+        }
+        all.findAll { it.count > 0 }.sort { -it.count }.each { e ->
+            int prev = baseline.containsKey(e.path) ? baseline[e.path] : 0
+            def d = e.count - prev
+            logger.lifecycle(String.format('  %-26s %4d %s', e.name, e.count,
+                    d == 0 ? '' : (d > 0 ? "+${d}" : "${d}")))
+        }
+        logger.lifecycle('')
+        logger.lifecycle('Sweep with .agents/skills/delete-comment, then ./gradlew commentBaseline.')
+        logger.lifecycle('')
+    }
+}
+
+tasks.register('commentBaseline') {
+    group = 'reporting'
+    description = 'Records the current comment counts as the baseline after a cleanup.'
+
+    doLast {
+        def all = scan()
+        def lines = ['# Snapshot of comment debt after the last cleanup. Not a limit:',
+                     '# ./gradlew commentReport shows how far the sources drifted from it.',
+                     '#',
+                     '# Format:  <path from repo root>:<comment lines>',
+                     '# Written by ./gradlew commentBaseline. Rationale belongs in docs/adr/.']
+        all.findAll { it.count > 0 }.sort { it.path }.each { lines << "${it.path}:${it.count}" }
+        baselineFile.parentFile.mkdirs()
+        baselineFile.setText(lines.join('\n') + '\n', 'UTF-8')
+        logger.lifecycle("commentBaseline: recorded ${all.inject(0) { acc, e -> acc + e.count }} line(s)")
+    }
+}

@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 资源管理：按 plist 路径懒加载图集。 */
 public class Assets {
     private final AssetManager mAm;
     private final Map<String, PlistAtlas> mAtlases = new HashMap<>();
@@ -34,7 +33,6 @@ public class Assets {
 
     private Region mWhite;
 
-    /** 1x1 白色纹理，复用。 */
     public Region white() {
         if (mWhite == null) mWhite = Textures.whitePixel();
         return mWhite;

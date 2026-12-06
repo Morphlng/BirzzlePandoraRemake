@@ -9,9 +9,7 @@ import android.opengl.GLUtils;
 import java.io.IOException;
 import java.io.InputStream;
 
-/** 独立纹理（非图集）加载。 */
 public class Textures {
-    /** 1x1 白色纹理：用于绘制纯色矩形（冒号、遮罩等）。 */
     public static Region whitePixel() {
         Bitmap bmp = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
         bmp.setPixel(0, 0, 0xFFFFFFFF);

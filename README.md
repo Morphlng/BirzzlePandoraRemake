@@ -145,6 +145,17 @@ rising, swapping and rejected-swap bounce-back all reuse one animation path and 
 Clearing is a small state machine: `PH_CLEAR` (0.15 s scale-up + additive white flash) → compact
 columns → `PH_FALL` (0.20 s, ends early once birds settle) → check for the next chain.
 
+## Design decisions
+
+Non-obvious choices live in [`docs/adr/`](docs/adr/) — canvas and frame loop, the bird model, the
+clear pipeline, rise pacing, HUD geometry, asset fetching, effect timings. Read those before
+changing a constant that looks arbitrary; it was probably measured.
+
+Comments are welcome while you work. The sources were swept clean once (122 → 0) and
+`./gradlew commentReport` shows how much debt has piled up since, so it can be swept again with
+the `delete-comment` skill. That is a cadence, not a rule (ADR 0001). Open refactors are listed in
+[`docs/tech-debt.md`](docs/tech-debt.md).
+
 ## Roadmap
 
 Rough order, roughly by "how much it still feels like the original":

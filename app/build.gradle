@@ -5,6 +5,7 @@ plugins {
 // Pulls the original artwork/audio out of the official APK at build time, so this repository
 // only contains source code. See gradle/birzzle-assets.gradle.
 apply from: rootProject.file('gradle/birzzle-assets.gradle')
+apply from: rootProject.file('gradle/comment-report.gradle')
 
 android {
     namespace 'com.birzzle.remake'

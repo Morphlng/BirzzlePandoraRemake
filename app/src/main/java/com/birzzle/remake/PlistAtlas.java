@@ -14,10 +14,6 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * cocos2d 风格 plist 图集解析 + 纹理加载。
- * 帧数据：x/y/width/height/originalWidth/originalHeight/offsetX/offsetY。
- */
 public class PlistAtlas {
     private static final Pattern FRAME = Pattern.compile(
             "<key>([^<]+\\.png)</key>\\s*<dict>(.*?)</dict>", Pattern.DOTALL);

@@ -1,0 +1,5 @@
+# Snapshot of comment debt after the last cleanup. Not a limit:
+# ./gradlew commentReport shows how far the sources drifted from it.
+#
+# Format:  <path from repo root>:<comment lines>
+# Written by ./gradlew commentBaseline. Rationale belongs in docs/adr/.

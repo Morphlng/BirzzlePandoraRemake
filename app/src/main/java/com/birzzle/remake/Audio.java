@@ -14,7 +14,6 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 原版音频：MediaPlayer 播 BGM，SoundPool 播音效。 */
 public class Audio {
     private static Audio sInstance;
 

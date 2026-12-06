@@ -21,6 +21,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Comment debt (informational)
+        run: ./gradlew commentReport --no-daemon
+
       # The original APK is downloaded once by :app:fetchAssets and cached here.
       - name: Cache original APK
         uses: actions/cache@v4

@@ -58,7 +58,6 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             mScene.draw(mGfx);
             mGfx.end();
         }
-        // 限制 60fps，避免 GLSurfaceView 空转把 CPU 拉满
         long spent = System.nanoTime() - now;
         long frame = 16_666_667L;
         if (spent < frame) {
@@ -71,7 +70,6 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         mScene.enter(mAssets);
     }
 
-    /** 屏幕坐标 → 虚拟 640x960 坐标 */
     private float[] toVirtual(float x, float y) {
         return new float[]{(x - mViewX) / mScale, (y - mViewY) / mScale};
     }
