@@ -14,10 +14,6 @@ the game rules, driving the original artwork and audio.
 |---|---|---|
 | ![menu](docs/screenshots/menu.jpg) | ![pandora](docs/screenshots/pandora.jpg) | ![classic](docs/screenshots/classic.jpg) |
 
-*A 30 fps frame strip of a swap → clear → drop:*
-
-![clear](docs/screenshots/clear.jpg)
-
 ---
 
 ## Why a rewrite?
