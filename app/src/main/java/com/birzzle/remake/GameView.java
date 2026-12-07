@@ -6,12 +6,15 @@ import android.view.MotionEvent;
 
 public class GameView extends GLSurfaceView {
     private final GameRenderer mRenderer;
+    private int pointer = -1;
 
     public GameView(Context context) {
         super(context);
         setEGLContextClientVersion(2);
         setEGLConfigChooser(8, 8, 8, 8, 16, 0);
-        mRenderer = new GameRenderer(context);
+        GameStore store = GameStore.open(context);
+        Audio.init(context, store);
+        mRenderer = new GameRenderer(context, store);
         setRenderer(mRenderer);
         setRenderMode(RENDERMODE_CONTINUOUSLY);
         setKeepScreenOn(true);
@@ -19,12 +22,39 @@ public class GameView extends GLSurfaceView {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        final float x = event.getX();
-        final float y = event.getY();
         final int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
-            queueEvent(() -> mRenderer.onTouch(action, x, y));
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+            pointer = -1;
+            queueEvent(() -> mRenderer.onTouch(MotionEvent.ACTION_CANCEL, 0, 0));
+            return true;
         }
+        if (action == MotionEvent.ACTION_DOWN) pointer = event.getPointerId(0);
+        if (pointer == -1) return true;
+        int index = event.findPointerIndex(pointer);
+        if (index < 0) return true;
+        float x = event.getX(index), y = event.getY(index);
+        queueEvent(() -> mRenderer.onTouch(action, x, y));
+        if (action == MotionEvent.ACTION_UP) pointer = -1;
         return true;
+    }
+
+    @Override
+    public void onPause() {
+        pointer = -1;
+        queueEvent(mRenderer::suspendInput);
+        super.onPause();
+    }
+
+    @Override
+    public void onResume() {
+        queueEvent(mRenderer::resetClock);
+        super.onResume();
+    }
+
+    void navigateBack(Runnable onMenuBack) {
+        pointer = -1;
+        queueEvent(() -> {
+            if (!mRenderer.onBack()) post(onMenuBack);
+        });
     }
 }

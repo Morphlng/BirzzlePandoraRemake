@@ -18,41 +18,25 @@ the game rules, driving the original artwork and audio.
 
 ## Why a rewrite?
 
-The original APK cannot run on modern Android, for two independent reasons:
+The local 2.21 source APK packages 32-bit `armeabi` libraries. The legacy `project` debug APK
+packages `armeabi-v7a` libraries. Both depend on a runtime that supports 32-bit ARM code.
 
-1. It ships **only 32-bit `armeabi-v7a`** native libraries. Devices with 64-bit-only SoCs
-   (Snapdragon 8 Gen 3/Elite, Tensor G3+, …) simply cannot execute them.
-2. Those libraries contain **text relocations**. Android refuses to load them when
-   `targetSdk >= 23`, but also refuses to *install* apps with `targetSdk < 23` on Android 14+.
-
-So the original is stuck between two walls. This project throws the binary away and rebuilds the
-game loop in Java:
-
-- **Zero native code** → installs and runs on `arm64-v8a`, `x86_64`, and 32-bit devices alike.
-- **No text relocations, no ABI filtering** → works on Android 14 / 15 / 16+ (64-bit only included).
-- Still uses the **original atlases and sounds**, so it looks and sounds like the 2013 release.
+The current app packages Java bytecode and uses Android's GLES2 implementation. Its APK has no
+bundled native libraries. The Android 11 x86 emulator covers the tested interactions so far.
+Acceptance on a physical 64-bit-only phone and the target tablet is pending.
 
 ## Status
 
-Playable, but not finished. Everything below runs today on a phone or tablet.
-
 | Area | State |
 |---|---|
-| Sprite renderer (GLES2, 640×960 virtual canvas, tint / flip / additive blending) | ✅ |
-| cocos2d `.plist` atlas loader, texture cache | ✅ |
-| Main menu (layered background, wooden sign, 4 mode buttons, flying birds) | ✅ |
-| Pandora: 2:00 timer, moving gauge, level bar, pause, TIME UP → result | ✅ |
-| Classic: tree gauge = stack danger, red warning, game over | ✅ |
-| Drag-to-swap, 3+ connected clear (L/T/cross), chain combos | ✅ |
-| Per-bird spring tweening: swap, drop, rise, bounce-back | ✅ |
-| Clear effect: 0.15 s white flash + scale, mist, stars, firebird, score popup | ✅ |
-| 4+ match spawns a Power Bird (3×3 blast) | ✅ |
-| Timed row rise with density-based pacing, deadlock handling, idle hint | ✅ |
-| BGM + SFX from the original assets | ✅ |
-| Pandora BIRZZLE letter progress + coin summary | ⏳ |
-| Ice Break / Green Planet modes | ⏳ |
-| Save data, options, rank, shop | ⏳ |
-| Full special-bird set (wood / bomb / lightning / black hole) | ⏳ |
+| GLES2 renderer, 640×960 canvas, atlas and audio loading | Implemented |
+| Classic stack danger and Pandora's 2:00 active-play clock | Implemented |
+| Pick any unblocked bird and throw it onto another stack, connected clears, manual combos and group-paced level pressure | Implemented |
+| Pandora six-slot collection, levels and coin results | Implemented |
+| Frost Waves ice objectives and Canopy growth objectives | Implemented |
+| Bomb, Firebird, Lightning, Blackhole (original item sprites, matched to activate) and Canopy brambles | Implemented |
+| Local rankings, persisted sound/vibration settings and original-style options | Implemented |
+| Release signing and validation | Signing configurable, device acceptance pending |
 
 ## Build
 
@@ -77,6 +61,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Or just open the folder in Android Studio and press Run. Gradle downloads itself through the
 wrapper, and the SDK location is picked up from `ANDROID_HOME` / `ANDROID_SDK_ROOT` or from the
 `local.properties` that Android Studio generates (never committed).
+
+### Verification and signing
+
+`./gradlew checkBoardRules lintDebug assembleDebug` runs the board regressions, Android lint and the
+debug build. To sign a release, supply `BIRZZLE_KEYSTORE`, `BIRZZLE_STORE_PASSWORD`,
+`BIRZZLE_KEY_ALIAS` and `BIRZZLE_KEY_PASSWORD`, then run `./gradlew assembleRelease`.
+Without these variables the release APK is unsigned. CI uploads APKs only when the
+`BIRZZLE_DISTRIBUTABLE_ASSETS` repository variable is `true`. Set it once the assets may be distributed.
 
 ### Game assets
 
@@ -104,7 +96,7 @@ Already have the APK, or want to skip the network entirely?
 BIRZZLE_APK=/path/to/Birzzle_2.21_APKPure.apk ./gradlew assembleDebug
 ```
 
-Other knobs: `-PbirzzleSource=gitee|github` pins a mirror, `-PbirzzleApkUrl=https://…` points at
+The project mirrors are checked against the APK SHA-256. Other knobs: `-PbirzzleSource=gitee|github` pins a mirror, `-PbirzzleApkUrl=https://…` points at
 any custom mirror (a raw `.apk` or a `.zip` containing one).
 
 The extracted assets live in `app/build/generated/birzzleAssets/` and are never committed. They
@@ -116,15 +108,17 @@ remain © ENFEEL INC. — see [NOTICE.md](NOTICE.md).
 app/src/main/java/com/birzzle/remake/
 ├─ MainActivity.java     Activity + fullscreen GLSurfaceView
 ├─ GameView.java         touch bridge
-├─ GameRenderer.java     scene switching, letterboxed 640×960 viewport, 60 fps cap
-├─ Gfx.java              batched GLES2 sprite renderer (tint, flip, XY scale, additive)
+├─ GameRenderer.java     scene and GL lifecycle, letterboxed 640×960 viewport
+├─ Gfx.java              GLES2 sprite renderer (tint, flip, XY scale, additive)
 ├─ PlistAtlas.java       cocos2d plist parser + atlas texture upload
 ├─ Textures.java         standalone PNG loader, 1×1 white texture
 ├─ Assets.java           atlas / texture cache
 ├─ Region.java           one sprite frame (uv + original size)
 ├─ Scene.java            enter / update / draw / onTouch
 ├─ MenuScene.java        main menu
-├─ PandoraScene.java     Pandora + Classic game rules and rendering
+├─ BoardRules.java       testable board rules, hints and power effects
+├─ PandoraScene.java     shared match scene and animations
+├─ ProfileScene.java     settings, rankings and original-style options
 └─ Audio.java            MediaPlayer BGM + SoundPool SFX
 
 gradle/birzzle-assets.gradle   downloads the official APK, extracts Images/ + Sounds/
@@ -139,7 +133,7 @@ pulled toward its cell with a spring (K=720, D=26, 1/120 s sub-steps, 880 px/s c
 rising, swapping and rejected-swap bounce-back all reuse one animation path and never teleport.
 
 Clearing is a small state machine: `PH_CLEAR` (0.15 s scale-up + additive white flash) → compact
-columns → `PH_FALL` (0.20 s, ends early once birds settle) → check for the next chain.
+columns → `PH_FALL` (advances once settled, from 0.20 s to 0.36 s) → check for the next chain.
 
 ## Design decisions
 
@@ -154,18 +148,18 @@ the `delete-comment` skill. That is a cadence, not a rule (ADR 0001). Open refac
 
 ## Roadmap
 
-Rough order, roughly by "how much it still feels like the original":
-
-1. **Pandora completeness** — BIRZZLE letter progress bar, coin result screen (today it reuses the
-   Classic game-over panel), level progression.
-2. **Missing modes** — Ice Break (ice blocks + wave) and Green Planet; the menu buttons are inert.
-3. **Special birds** — the original had wood, bomb, lightning and black-hole birds for 4/5+ matches.
-   Only the fire bird exists today.
-4. **Persistence & meta** — `SharedPreferences` save, options (sound/music), rank, shop, coins.
-5. **Visual parity** — clear effect should be a radial star burst rather than mist + stars; result
-   screens are still placeholders.
-6. **Release engineering** — signed release builds, remove debug logging, real-device testing on
-   tablets (the target device is an 8.8" 3:2 tablet, the canvas is designed for that aspect ratio).
+1. **Playability** uses one orthogonal swap rule for input, hints and recovery. Suspending the app
+   or recreating GL resources preserves the current scene. CI runs board checks, lint and debug builds.
+2. **Pandora** advances a level after every six-slot collection. Each collected tile awards one
+   coin, and each completed set awards five more. The result saves before replaying.
+3. **Modes and special tiles** include Frost Waves (clear three waves of ice in 90 seconds) and
+   Canopy (clear at least 45 tokens across at least five colors in 90 seconds). Groups of 4, 5, 6,
+   and 7+ tokens earn Ember, Sweep, Prism, and Vortex. Match next to Canopy brambles or blast them.
+4. **Profile and presentation** include per-mode local rankings, persisted sound and vibration
+   toggles, an options screen built from the original art, a dedicated Pandora result screen and radial clear particles.
+   Login, SNS, purchases and the theme shop are intentionally absent.
+5. **Release work** includes acceptance on a 64-bit phone and the target 8.8-inch 3:2 tablet,
+   verification with the release key and confirmation of asset permissions for external distribution.
 
 ## Known differences from the original
 
@@ -174,13 +168,12 @@ Rough order, roughly by "how much it still feels like the original":
   failure condition. It is tuned, not identical.
 - A dead board first gets a new row pushed in; only if that fails twice does it reshuffle (with an
   animation). The original did not appear to reshuffle at all.
-- Only 8 bird colors, one special bird, no letter/shop meta.
+- The new challenges, collection progression, power effects and profile screens use original designs.
 
 ## Contributing
 
-Issues and PRs are welcome. The most useful things right now are: matching the original's timing
-and effects, finishing Pandora's UI, and adding the missing modes. Please keep the project
-**pure Java + GLES2** — no native libraries, so the 64-bit compatibility stays intact.
+Issues and PRs are welcome, especially device test results and gameplay regressions. Please keep
+the project **pure Java + GLES2** to retain 64-bit compatibility.
 
 If you need reference material, please capture it from your own copy of the original game rather
 than committing assets that are not already here.

@@ -1,9 +1,11 @@
 package com.birzzle.remake;
 
 import android.app.Activity;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
+import android.window.OnBackInvokedDispatcher;
 
 public class MainActivity extends Activity {
     private GameView mView;
@@ -15,6 +17,19 @@ public class MainActivity extends Activity {
         mView = new GameView(this);
         setContentView(mView);
         hideSystemUi();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::navigateBack);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        navigateBack();
+    }
+
+    private void navigateBack() {
+        mView.navigateBack(() -> moveTaskToBack(true));
     }
 
     private void hideSystemUi() {
@@ -38,7 +53,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        Audio.pauseBgm();
+        Audio.setForeground(false);
         if (mView != null) {
             mView.onPause();
         }
@@ -47,9 +62,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        Audio.resumeBgm();
+        Audio.setForeground(true);
         if (mView != null) {
             mView.onResume();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        Audio.shutdown();
+        super.onDestroy();
     }
 }

@@ -7,6 +7,13 @@ plugins {
 apply from: rootProject.file('gradle/birzzle-assets.gradle')
 apply from: rootProject.file('gradle/comment-report.gradle')
 
+def signingInputs = ['BIRZZLE_KEYSTORE', 'BIRZZLE_STORE_PASSWORD', 'BIRZZLE_KEY_ALIAS', 'BIRZZLE_KEY_PASSWORD']
+def releaseCredentials = signingInputs.collectEntries { [it, providers.environmentVariable(it).orNull] }
+def hasReleaseSigning = releaseCredentials.values().every { it }
+if (!hasReleaseSigning && releaseCredentials.values().any { it }) {
+    throw new GradleException("Provide all release signing variables: ${signingInputs.join(', ')}")
+}
+
 android {
     namespace 'com.birzzle.remake'
     compileSdk 37
@@ -17,8 +24,8 @@ android {
         minSdk 26
         // Android 16+ ignores orientation locks on large screens; 35 keeps portrait behaviour.
         targetSdk 35
-        versionCode 1
-        versionName "0.8.1"
+        versionCode 2
+        versionName "0.9.0"
     }
 
     compileOptions {
@@ -33,23 +40,53 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile rootProject.file(releaseCredentials.BIRZZLE_KEYSTORE)
+                storePassword releaseCredentials.BIRZZLE_STORE_PASSWORD
+                keyAlias releaseCredentials.BIRZZLE_KEY_ALIAS
+                keyPassword releaseCredentials.BIRZZLE_KEY_PASSWORD
+            }
+        }
+    }
+
     buildTypes {
         debug {
             debuggable true
         }
         release {
-            // No signing config on purpose: provide your own keystore to publish a release build.
+            if (hasReleaseSigning) signingConfig signingConfigs.release
             minifyEnabled false
         }
     }
 
     lint {
-        abortOnError false
-        checkReleaseBuilds false
+        abortOnError true
     }
 }
 
 // Assets must exist before AGP merges them; preBuild is the anchor every variant task depends on.
 tasks.named('preBuild') {
     dependsOn 'fetchAssets'
+}
+
+def ruleDir = 'src/main/java/com/birzzle/remake'
+def compileRuleChecks = tasks.register('compileRuleChecks', JavaCompile) {
+    source files(['BoardRules', 'CollectionProgress', 'DeadlockRecovery', 'GameMode', 'ModeObjective', 'Profile', 'RunResult']
+            .collect { "${ruleDir}/${it}.java" })
+    source 'src/test/java/com/birzzle/remake/BoardRegression.java'
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('classes/boardRegression')
+    options.release = 17
+}
+tasks.register('checkBoardRules', JavaExec) {
+    group = 'verification'
+    description = 'Run deterministic game-rule and settlement regressions on the JVM.'
+    dependsOn compileRuleChecks
+    classpath = files(compileRuleChecks.flatMap { it.destinationDirectory })
+    mainClass = 'com.birzzle.remake.BoardRegression'
+}
+tasks.named('check') {
+    dependsOn 'checkBoardRules'
 }

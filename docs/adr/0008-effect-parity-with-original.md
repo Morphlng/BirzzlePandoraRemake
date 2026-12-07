@@ -1,5 +1,8 @@
 # 0008 — Effect timings chosen to approximate the original
 
+The clear now uses an original eight-direction particle burst. The table records the earlier
+effect and its timing decisions.
+
 - **Status:** Accepted
 - **Date:** 2026-12-06
 

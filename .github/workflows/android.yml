@@ -41,11 +41,12 @@ jobs:
           path: ~/.gradle/caches/birzzle
           key: birzzle-apk-2.21
 
-      - name: Build debug APK
+      - name: Verify rules and build debug APK
         # GitHub runners reach github.com faster than Gitee; local builds default to Gitee first.
-        run: ./gradlew assembleDebug --no-daemon --stacktrace -PbirzzleSource=github
+        run: ./gradlew checkBoardRules lintDebug assembleDebug --no-daemon --stacktrace -PbirzzleSource=github
 
       - name: Upload APK
+        if: ${{ vars.BIRZZLE_DISTRIBUTABLE_ASSETS == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: app-debug

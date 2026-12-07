@@ -32,10 +32,16 @@ public class Assets {
     }
 
     private Region mWhite;
+    private Ui ui;
 
     public Region white() {
         if (mWhite == null) mWhite = Textures.whitePixel();
         return mWhite;
+    }
+
+    Ui ui() {
+        if (ui == null) ui = new Ui(white());
+        return ui;
     }
 
     private final Map<String, Region> mTextures = new HashMap<>();

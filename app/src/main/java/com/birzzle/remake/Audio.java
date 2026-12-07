@@ -2,181 +2,205 @@ package com.birzzle.remake;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
-import android.content.res.AssetManager;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.SoundPool;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Vibrator;
 import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 
-public class Audio {
-    private static Audio sInstance;
+final class Audio {
+    private static final String TAG = "BirzzleRemake";
+    private static volatile Audio instance;
 
-    private final AssetManager mAm;
-    private final File mCacheDir;
-    private final SoundPool mPool;
-    private final Map<String, Integer> mIds = new HashMap<>();
-    private MediaPlayer mBgm;
-    private String mBgmPath;
-    private boolean mBgmPaused;
+    private final Context context;
+    private final GameStore store;
+    private final Handler owner = new Handler(Looper.getMainLooper());
+    private final SoundPool pool;
+    private final Map<String, Integer> samples = new HashMap<>();
+    private final Set<Integer> readySamples = new HashSet<>();
+    private MediaPlayer player;
+    private String track;
+    private boolean prepared;
+    private boolean foreground;
+    private boolean paused;
 
-    private Audio(Context ctx) {
-        mAm = ctx.getAssets();
-        mCacheDir = ctx.getCacheDir();
-        AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_GAME)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build();
-        mPool = new SoundPool.Builder().setMaxStreams(10).setAudioAttributes(attrs).build();
-        preload("buttonclick.ogg");
-        preload("pausebuttonclick.ogg");
-        preload("Bird_remove.ogg");
-        preload("Bird_add.ogg");
-        preload("Bird_bounce.ogg");
-        preload("Bird_droped.ogg");
-        preload("pandora_box_remove.ogg");
-        preload("pandora_up.ogg");
-        preload("pandora_alert.ogg");
-        preload("Bird_vibration.ogg");
-        preload("item_lighting.ogg");
-        preload("item_firebomb.ogg");
-        preload("event_alert.ogg");
-    }
-
-    public static void init(Context ctx) {
-        if (sInstance == null) sInstance = new Audio(ctx.getApplicationContext());
-    }
-
-    private void preload(String name) {
-        try {
-            AssetFileDescriptor afd = mAm.openFd("Sounds/SFX/" + name);
-            int id = mPool.load(afd, 1);
-            afd.close();
-            mIds.put(name, id);
-        } catch (Exception e) {
-            try {
-                File out = new File(mCacheDir, "sfx_" + name);
-                if (!out.exists() || out.length() == 0) {
-                    try (InputStream is = mAm.open("Sounds/SFX/" + name);
-                         FileOutputStream os = new FileOutputStream(out)) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-                    }
-                }
-                mIds.put(name, mPool.load(out.getAbsolutePath(), 1));
-            } catch (Exception e2) {
-                Log.w("BirzzleRemake", "sfx load failed: " + name, e2);
-            }
+    private Audio(Context context, GameStore store) {
+        this.context = context.getApplicationContext();
+        this.store = store;
+        pool = new SoundPool.Builder().setMaxStreams(10)
+                .setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_SONIFICATION)).build();
+        pool.setOnLoadCompleteListener((ignored, id, status) -> {
+            if (status == 0) readySamples.add(id);
+        });
+        for (String name : new String[]{"buttonclick.ogg", "pausebuttonclick.ogg", "Bird_remove.ogg",
+                "Bird_add.ogg", "Bird_bounce.ogg", "pandora_box_remove.ogg", "pandora_up.ogg",
+                "pandora_alert.ogg", "Bird_vibration.ogg", "item_lighting.ogg", "item_firebomb.ogg",
+                "event_alert.ogg", "event_rouletteChange.ogg"}) {
+            loadSample(name);
         }
     }
 
-    public static void sfx(String name) {
-        if (sInstance != null) sInstance.playSfx(name);
+    static void init(Context context, GameStore store) {
+        if (instance == null) instance = new Audio(context, store);
     }
 
-    private void playSfx(String name) {
-        Integer id = mIds.get(name);
-        if (id == null) {
-            preload(name);
-            id = mIds.get(name);
-        }
-        if (id != null) mPool.play(id, 0.75f, 0.75f, 1, 0, 1f);
+    static void shutdown() {
+        Audio audio = instance;
+        instance = null;
+        if (audio == null) return;
+        audio.releasePlayer();
+        audio.pool.release();
     }
 
-    public static void bgm(String path) {
-        if (sInstance != null) sInstance.playBgm(path);
-    }
-
-    private void playBgm(String path) {
-        if (path == null || path.equals(mBgmPath)) {
-            if (mBgmPaused && mBgm != null) {
-                mBgm.start();
-                mBgmPaused = false;
+    static void sfx(String name) {
+        dispatch(audio -> {
+            Integer sample = audio.samples.get(name);
+            if (audio.foreground && audio.store.current().effects() && audio.readySamples.contains(sample)) {
+                audio.pool.play(sample, 0.75f, 0.75f, 1, 0, 1f);
             }
+        });
+    }
+
+    static void bgm(String path) {
+        dispatch(audio -> audio.selectTrack(path));
+    }
+
+    static void setForeground(boolean foreground) {
+        dispatch(audio -> {
+            audio.foreground = foreground;
+            if (foreground) audio.pool.autoResume();
+            else audio.pool.autoPause();
+            audio.syncPlayback();
+        });
+    }
+
+    static void setPaused(boolean paused) {
+        dispatch(audio -> {
+            audio.paused = paused;
+            audio.syncPlayback();
+        });
+    }
+
+    static void settingsChanged() {
+        dispatch(Audio::syncPlayback);
+    }
+
+    static void haptic(int milliseconds) {
+        dispatch(audio -> {
+            if (!audio.foreground || !audio.store.current().vibration()) return;
+            Vibrator vibrator = (Vibrator) audio.context.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator != null && vibrator.hasVibrator()) vibrator.vibrate(milliseconds);
+        });
+    }
+
+    private static void dispatch(Consumer<Audio> action) {
+        Audio audio = instance;
+        if (audio == null) return;
+        if (Looper.myLooper() == audio.owner.getLooper()) {
+            action.accept(audio);
+        } else {
+            audio.owner.post(() -> {
+                if (instance == audio) action.accept(audio);
+            });
+        }
+    }
+
+    private static AudioAttributes attributes(int content) {
+        return new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(content).build();
+    }
+
+    private void selectTrack(String path) {
+        if (path.equals(track) && player != null) {
+            syncPlayback();
             return;
         }
-        stopBgm();
-        mBgmPath = path;
+        releasePlayer();
+        track = path;
+        MediaPlayer candidate = new MediaPlayer();
+        player = candidate;
         try {
-            AssetFileDescriptor afd = mAm.openFd(path);
-            MediaPlayer mp = new MediaPlayer();
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            afd.close();
-            mp.setLooping(true);
-            mp.setVolume(0.55f, 0.55f);
-            mp.setOnPreparedListener(p -> {
-                if (!mBgmPaused && mBgm == p) p.start();
+            candidate.setAudioAttributes(attributes(AudioAttributes.CONTENT_TYPE_MUSIC));
+            try (AssetFileDescriptor fd = context.getAssets().openFd(path)) {
+                candidate.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+            } catch (IOException compressed) {
+                candidate.setDataSource(copyToCache(path).getAbsolutePath());
+            }
+            candidate.setLooping(true);
+            candidate.setVolume(0.55f, 0.55f);
+            candidate.setOnPreparedListener(ready -> {
+                if (player != ready) return;
+                prepared = true;
+                syncPlayback();
             });
-            mp.prepareAsync();
-            mBgm = mp;
-            mBgmPaused = false;
-        } catch (Exception e) {
-            Log.w("BirzzleRemake", "bgm open fd failed, copy to cache: " + path, e);
-            playBgmFromCache(path);
+            candidate.setOnErrorListener((failed, what, extra) -> {
+                if (player == failed) releasePlayer();
+                Log.w(TAG, "BGM playback failed for " + path + " (" + what + ", " + extra + ")");
+                return true;
+            });
+            candidate.prepareAsync();
+        } catch (IOException | RuntimeException error) {
+            releasePlayer();
+            Log.w(TAG, "BGM load failed for " + path, error);
         }
     }
 
-    private void playBgmFromCache(String path) {
+    private void syncPlayback() {
+        if (!prepared || player == null) return;
         try {
-            File out = new File(mCacheDir, path.replace('/', '_'));
-            if (!out.exists() || out.length() == 0) {
-                try (InputStream is = mAm.open(path); FileOutputStream os = new FileOutputStream(out)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-                }
-            }
-            MediaPlayer mp = new MediaPlayer();
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-            mp.setDataSource(out.getAbsolutePath());
-            mp.setLooping(true);
-            mp.setVolume(0.55f, 0.55f);
-            mp.prepare();
-            mp.start();
-            mBgm = mp;
-            mBgmPaused = false;
-        } catch (Exception e) {
-            Log.w("BirzzleRemake", "bgm cache fallback failed", e);
+            boolean shouldPlay = foreground && !paused && store.current().music();
+            if (shouldPlay && !player.isPlaying()) player.start();
+            if (!shouldPlay && player.isPlaying()) player.pause();
+        } catch (IllegalStateException error) {
+            releasePlayer();
+            Log.w(TAG, "BGM state changed during playback", error);
         }
     }
 
-    private void stopBgm() {
-        if (mBgm != null) {
+    private void releasePlayer() {
+        if (player != null) player.release();
+        player = null;
+        prepared = false;
+    }
+
+    private void loadSample(String name) {
+        String path = "Sounds/SFX/" + name;
+        try (AssetFileDescriptor fd = context.getAssets().openFd(path)) {
+            samples.put(name, pool.load(fd, 1));
+        } catch (IOException compressed) {
             try {
-                mBgm.stop();
-            } catch (Exception ignored) {
+                samples.put(name, pool.load(copyToCache(path).getAbsolutePath(), 1));
+            } catch (IOException error) {
+                Log.w(TAG, "SFX load failed for " + path, error);
             }
-            mBgm.release();
-            mBgm = null;
-        }
-        mBgmPath = null;
-        mBgmPaused = false;
-    }
-
-    public static void pauseBgm() {
-        if (sInstance != null && sInstance.mBgm != null && sInstance.mBgm.isPlaying()) {
-            sInstance.mBgm.pause();
-            sInstance.mBgmPaused = true;
         }
     }
 
-    public static void resumeBgm() {
-        if (sInstance != null && sInstance.mBgm != null && sInstance.mBgmPaused) {
-            sInstance.mBgm.start();
-            sInstance.mBgmPaused = false;
+    private File copyToCache(String path) throws IOException {
+        File output = new File(context.getCacheDir(), "audio_" + path.replace('/', '_'));
+        if (output.isFile() && output.length() > 0) return output;
+        File staging = File.createTempFile("audio_", ".tmp", context.getCacheDir());
+        try {
+            try (InputStream in = context.getAssets().open(path); FileOutputStream out = new FileOutputStream(staging)) {
+                byte[] buffer = new byte[8192];
+                for (int bytes; (bytes = in.read(buffer)) != -1; ) out.write(buffer, 0, bytes);
+            }
+            if (!staging.renameTo(output)) throw new IOException("Cannot cache " + path);
+            return output;
+        } finally {
+            staging.delete();
         }
     }
 }

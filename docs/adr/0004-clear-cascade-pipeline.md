@@ -1,5 +1,7 @@
 # 0004 — Clear → compact → fall → chain, and why nothing refills from the top
 
+Power placement was updated by [0009](0009-playability-objectives-and-settlement.md).
+
 - **Status:** Accepted
 - **Date:** 2026-12-06
 

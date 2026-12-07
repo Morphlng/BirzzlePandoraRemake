@@ -17,6 +17,8 @@ the last sweep, and `.agents/skills/delete-comment` is the sweep.
 | [0006](0006-hud-geometry-from-screenshots.md) | HUD geometry is measured from original screenshots |
 | [0007](0007-build-time-asset-fetch.md) | Art and audio are fetched at build time, never committed |
 | [0008](0008-effect-parity-with-original.md) | Effect timings chosen to approximate the original |
+| [0009](0009-playability-objectives-and-settlement.md) | Shared board rules, objectives and local settlement |
+| [0010](0010-classic-parity-and-options.md) | Classic 7×9, free drag/drop, score-paced rises and original-style options |
 
 ## Writing one
 

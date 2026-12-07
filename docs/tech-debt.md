@@ -12,16 +12,7 @@ this file.
 nothing. It previously required a comment to explain itself. Rename to `drawCenteredScaled` and
 update the four call sites in `PandoraScene` (bird stretch, glow clouds).
 
-## 2. `PandoraScene.ensurePlayable()` does not ensure anything
-
-**Labels:** bug, refactor
-
-The method only arms `fixTimer`; the actual repair happens 0.5 s later in `update()`. The name
-promises a synchronous guarantee that does not exist, which is easy to misuse. Rename to
-`schedulePlayabilityFix()` (or inline it) and make the pending state (`fixTimer`, `fixTries`)
-explicit in one place instead of being read from three.
-
-## 3. HUD geometry is a wall of literals
+## 2. HUD geometry is a wall of literals
 
 **Labels:** refactor
 
@@ -31,7 +22,7 @@ from screenshots, see ADR 0006 — but they are unnamed and repeated across meth
 `HudLayout` (or a set of `static final` rects) so a reader can tell "this is the score window"
 from "this is a number someone tuned".
 
-## 4. `PlistAtlas` parses XML with regexes
+## 3. `PlistAtlas` parses XML with regexes
 
 **Labels:** bug
 
@@ -40,12 +31,11 @@ specific key order and formatting. It works for the atlases shipped with Birzzle
 else, and it fails silently (a missing frame becomes a null sprite). Replace with a real XML pull
 parser, or fail loudly on an unparsed frame.
 
-## 5. `PandoraScene` is ~1,500 lines
+## 4. Rendering and effect state still dominate `PandoraScene`
 
 **Labels:** refactor, architecture
 
-It owns layout, rules, animation state, HUD drawing, input and effects. Every other item in this
-list is a symptom. A sensible split is: `Board` (grid, matching, compaction, deadlock), `Effects`
-(particles, popups, specials), `Hud` (Pandora/Classic chrome), leaving the scene as a thin
-coordinator. Do this **after** the ADRs in `docs/adr/` exist — they are the contract the split has
-to preserve.
+Matching, hint selection and the repair schedule now live in `BoardRules` and `DeadlockRecovery`.
+`GameplayUi` draws the challenge HUDs, pause and results. The sprite animations, effect timelines
+and Classic/Pandora HUD drawing still live in `PandoraScene`. The ADRs record the behavior to
+preserve if these parts are extracted after device checks.

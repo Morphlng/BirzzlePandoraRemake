@@ -1,5 +1,8 @@
 # 0007 — Art and audio are fetched at build time, never committed
 
+The current fetch task pins the official APK digest, tracks local APKs as task inputs and verifies
+the staging directory before promoting it. Custom mirror caches are keyed by URL.
+
 - **Status:** Accepted
 - **Date:** 2026-12-06
 

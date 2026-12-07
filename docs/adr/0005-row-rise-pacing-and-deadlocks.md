@@ -1,5 +1,8 @@
 # 0005 — Row rise pacing, deadlock policy, opening reroll
 
+Opening generation and repair scheduling were updated by
+[0009](0009-playability-objectives-and-settlement.md).
+
 - **Status:** Accepted
 - **Date:** 2026-12-06
 

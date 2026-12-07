@@ -12,39 +12,24 @@ Android 设备上重新跑起来。没有原生库、没有 NDK、没有反编�
 
 ## 为什么要重写
 
-原版 APK 在现在的 Android 上跑不起来，两个原因各自都足以致命：
+本地 2.21 原版 APK 打包了 32 位 `armeabi` 库。旧目录下 `project` 的调试 APK
+打包了 `armeabi-v7a` 库。两者都依赖能运行 32 位 ARM 代码的环境。
 
-1. 只有 **32 位 `armeabi-v7a`** 原生库，64 位 SoC（骁龙 8 Gen 3 / Elite、Tensor G3 之后）无法执行；
-2. 这些库带 **text relocations**：`targetSdk >= 23` 时系统拒绝加载，而 Android 14+ 又拒绝安装
-   `targetSdk < 23` 的应用。
-
-原版被卡死在中间。这个项目直接丢掉二进制，用 Java 重写游戏循环：
-
-- **零原生代码** → `arm64-v8a`、`x86_64`、32 位设备都能装；
-- **没有 text relocations、没有 ABI 过滤** → Android 14 / 15 / 16+（纯 64 位设备）可用；
-- 仍然使用**原版图集和音效**，外观和音色保持 2013 年的样子。
+当前版本的应用代码以 Java 字节码打包，通过系统 GLES2 绘制，APK 内没有原生库。
+目前已在 Android 11 x86 模拟器验证部分交互。纯 64 位手机和目标平板仍待真机验收。
 
 ## 当前进度
 
-已经可以完整游玩，但还没做完。
-
 | 模块 | 状态 |
 |---|---|
-| GLES2 精灵渲染（640×960 虚拟画布、tint/翻转、加法混合） | ✅ |
-| cocos2d plist 图集解析、纹理缓存 | ✅ |
-| 主菜单（分层背景、木牌、四模式按钮、飞鸟） | ✅ |
-| Pandora：2:00 计时、移动计时表、LEVEL 栏、暂停、TIME UP → 结算 | ✅ |
-| Classic：树形危险条、红色告警、失败结算 | ✅ |
-| 拖拽交换、3+ 四方向连通消除（L/T/十字）、连锁 Combo | ✅ |
-| 逐鸟弹簧补间：交换 / 下落 / 升行 / 无效交换回弹 | ✅ |
-| 消除特效：0.15s 白闪放大、白雾、星星、火鸟、分数飘字 | ✅ |
-| 4 连生成 Power Bird（3×3 引爆） | ✅ |
-| 定时升行（密度自适应）、死局处理、静止提示 | ✅ |
-| BGM + 音效（全部来自原版 assets） | ✅ |
-| Pandora 的 BIRZZLE 字母进度 + 金币结算 | ⏳ |
-| Ice Break / Green Planet 模式 | ⏳ |
-| 存档、OPTION、RANK、商店 | ⏳ |
-| 完整特殊鸟（木鸟 / 炸弹 / 闪电 / 黑洞） | ⏳ |
+| GLES2 渲染、640×960 虚拟画布、图集与音频 | 已实现 |
+| Classic 堆叠危险、Pandora 2:00 前台计时 | 已实现 |
+| 抓取任意无阻挡鸟、投掷到其他列顶（搭积木）、连通消除、手动连击与按消除组推进的等级压力 | 已实现 |
+| Pandora 六格收集、等级推进、金币结算 | 已实现 |
+| Frost Waves 冰层波次、Canopy 多色生长 | 已实现 |
+| 炸弹、火鸟、闪电、黑洞（原版道具帧，消除同色触发）和 Canopy 荆棘 | 已实现 |
+| 本地排行、音效/震动开关（存档）、原版样式 Options（无登录/内购） | 已实现 |
+| 签名配置与发布验证 | 已接入签名配置，待目标设备验收 |
 
 ## 编译
 
@@ -71,6 +56,14 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 也可以直接用 Android Studio 打开这个目录然后点 Run。Gradle 由 wrapper 自动下载，SDK 位置从
 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 或 Android Studio 生成的 `local.properties` 读取（后者不入库）。
 
+### 验证与签名
+
+`./gradlew checkBoardRules lintDebug assembleDebug` 运行规则回归、Android lint 和调试构建。
+如需签名 release，设置 `BIRZZLE_KEYSTORE`、`BIRZZLE_STORE_PASSWORD`、`BIRZZLE_KEY_ALIAS`、
+`BIRZZLE_KEY_PASSWORD`，再运行 `./gradlew assembleRelease`。未设置时生成未签名包。
+CI 只在仓库变量 `BIRZZLE_DISTRIBUTABLE_ASSETS` 为 `true` 时上传 APK，
+请在素材得到外部分发许可后设置该变量。
+
 ### 游戏素材
 
 仓库里**只有代码**，不放原版美术和音频。首次编译会下载官方原版 APK，自动抽出 `Images/` 和 `Sounds/`
@@ -94,7 +87,7 @@ Gitee 只允许传压缩包，所以那个文件是**包着 APK 的 zip**。不�
 BIRZZLE_APK=/path/to/Birzzle_2.21_APKPure.apk ./gradlew assembleDebug
 ```
 
-其他开关：`-PbirzzleSource=gitee|github` 指定镜像，`-PbirzzleApkUrl=https://…` 指向任意自建镜像
+项目镜像按 APK 的 SHA-256 校验。其他开关：`-PbirzzleSource=gitee|github` 指定镜像，`-PbirzzleApkUrl=https://…` 指向任意自建镜像
 （原版 `.apk` 或包含它的 `.zip` 都行）。
 
 素材最终落在 `app/build/generated/birzzleAssets/`，不会入库，版权仍归 ENFEEL，见 [NOTICE.md](NOTICE.md)。
@@ -105,15 +98,17 @@ BIRZZLE_APK=/path/to/Birzzle_2.21_APKPure.apk ./gradlew assembleDebug
 app/src/main/java/com/birzzle/remake/
 ├─ MainActivity.java     Activity + 全屏 GLSurfaceView
 ├─ GameView.java         触摸桥接
-├─ GameRenderer.java     场景切换、640×960 letterbox 视口、60fps 上限
-├─ Gfx.java              批量 GLES2 精灵渲染（tint/翻转/XY 缩放/加法混合）
+├─ GameRenderer.java     场景与 GL 生命周期、640×960 视口、60fps 上限
+├─ Gfx.java              GLES2 精灵绘制（tint/翻转/XY 缩放/加法混合）
 ├─ PlistAtlas.java       cocos2d plist 解析 + 图集纹理上传
 ├─ Textures.java         独立 PNG 加载、1×1 白纹理
 ├─ Assets.java           图集 / 纹理缓存
 ├─ Region.java           单个精灵帧（uv + 原始尺寸）
 ├─ Scene.java            enter / update / draw / onTouch
 ├─ MenuScene.java        主菜单
-├─ PandoraScene.java     Pandora + Classic 规则与绘制
+├─ BoardRules.java       可测试的棋盘规则、提示与道具效果
+├─ PandoraScene.java     共享对局场景与动画
+├─ ProfileScene.java     设置、排行与原版样式 Options
 └─ Audio.java            MediaPlayer BGM + SoundPool 音效
 
 gradle/birzzle-assets.gradle   下载官方 APK 并抽出 Images/ + Sounds/
@@ -126,7 +121,7 @@ docs/screenshots/              README 用图
 （`x, y`），每帧用弹簧把视觉位置拉向逻辑格（K=720、D=26、1/120s 子步、限速 880px/s）。
 所以下落、升行、交换、无效交换回弹共用同一条动画路径，永远不会瞬移。
 
-消除是一个小状态机：`PH_CLEAR`（0.15s 放大 + 加法白闪）→ 列内压实 → `PH_FALL`（0.20s，鸟落稳就提前结束）
+消除是一个小状态机：`PH_CLEAR`（0.15s 放大 + 加法白闪）→ 列内压实 → `PH_FALL`（落稳后推进，等待 0.20–0.36s）
 → 判定下一层连锁。
 
 ## 设计决策
@@ -140,25 +135,23 @@ docs/screenshots/              README 用图
 
 ## Roadmap
 
-大致按“离原版还差多少”排序：
-
-1. **补完 Pandora**：BIRZZLE 字母进度条、金币总结页（现在复用 Classic 的结算面板）、关卡推进；
-2. **补模式**：Ice Break（冰块 + 波浪）、Green Planet，目前菜单按钮点了没反应；
-3. **特殊鸟**：原版 4/5 连有木鸟、炸弹、闪电、黑洞，现在只有火鸟；
-4. **存档与外围**：`SharedPreferences` 存档、音效/音乐开关、RANK、商店、金币；
-5. **还原度**：消除应该是白色放射星芒（现在是白雾+星星），结算页仍是占位；
-6. **发布工程**：release 签名、去掉调试日志、3:2 平板真机验证。
+1. **玩法基线** 已统一四向相邻交换、提示和死局规则，活动暂停与 GL 重建保留当前场景。CI 运行棋盘回归、lint 和调试构建。
+2. **Pandora** 已接通六格收集，每集满一轮升一级。每枚字母 1 金币，每轮再奖 5 金币，结果保存后可重开或回菜单。
+3. **模式及特殊棋子** Frost Waves 用 90 秒清完三波冰层。Canopy 用 90 秒消除至少 45 枚棋子且覆盖至少 5 种颜色。4、5、6、7 枚以上的连通组分别生成火鸟、横扫、棱镜和涡流。Canopy 荆棘可由相邻消除或范围效果移除。
+4. **外围与表现** 已接入本地金币、分模式排行、音效与震动开关（持久化）和原版素材风格的 OPTIONS（SETTINGS / ABOUT）。登录、SNS、内购与主题商店已移除。Pandora 有独立结算页，消除加入白色放射粒子。
+5. **发布待办** 在 64 位手机和目标 8.8 英寸 3:2 平板上验收，使用发布密钥验证签名，并确认外部分发使用的素材许可。
 
 ## 和原版的已知差异
 
-- 升行是**定时 + 密度自适应**。实测原版静置时棋盘完全不升行，这里是为了让 Classic 有可读的失败条件
-  而做的设计，参数经过调校，但并不等同原版。
+- Classic 已按实机拟合：**7 列 × 9 行**、格宽 74.5、起手 4 行；静置不升行，改为**每 4000 分升一行**。
+  原版静置 3 分钟棋盘不动，同局 4200 分左右涨了 1 行，顶部蓝条约 26%，因此 LEVEL 进度按 16000 分一格拟合。
 - 死局时先顶一行新鸟，顶两次仍无解才带动画重排；原版似乎根本不做重排。
-- 只有 8 种鸟、1 种特殊鸟，没有字母/商店等外围系统。
+- Pandora 仍是本项目的 6×6 计时玩法，尚未改成原版的 6×8 + 金币结算页。
+- 新增挑战、字母进度、道具效果和排行榜使用本项目的独立设计；登录和内购不再实现。
 
 ## 参与
 
-欢迎 issue 和 PR。目前最有价值的方向：对齐原版的节奏与特效、补完 Pandora 的 UI、补齐缺失的模式。
+欢迎 issue 和 PR。欢迎补充设备验收和玩法回归用例。
 请保持**纯 Java + GLES2**，不要引入原生库——这样 64 位兼容性才不会丢。
 
 需要参考素材时，请从你自己的原版游戏里截取，不要提交仓库里本来没有的素材。

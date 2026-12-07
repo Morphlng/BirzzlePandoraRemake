@@ -33,3 +33,6 @@ app/src/main/assets/
 .DS_Store
 Thumbs.db
 hs_err_pid*
+
+# Local Gradle mirror created by tooling
+repo.gradle.org/

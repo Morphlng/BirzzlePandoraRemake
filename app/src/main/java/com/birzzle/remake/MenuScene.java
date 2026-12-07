@@ -1,7 +1,5 @@
 package com.birzzle.remake;
 
-import android.util.Log;
-
 public class MenuScene extends Scene {
     private static final String PLIST_MENU = "Images/main_menu/mainmenu_a_RETINA.plist";
     private static final String PLIST_BUTTONS = "Images/main_menu/mainmenu_b_RETINA.plist";
@@ -10,6 +8,12 @@ public class MenuScene extends Scene {
 
     private Region sky, grass, treesA, treesB, sign, title, option, rank;
     private Region btnClassic, btnPandora, btnIce, btnGreen;
+    private static final Ui.Box CLASSIC = new Ui.Box(302, 400, 225, 95);
+    private static final Ui.Box PANDORA = new Ui.Box(302, 515, 225, 95);
+    private static final Ui.Box FROST = new Ui.Box(302, 628, 225, 95);
+    private static final Ui.Box CANOPY = new Ui.Box(300, 732, 227, 95);
+    private static final Ui.Box OPTIONS = new Ui.Box(33, 818, 106, 106);
+    private static final Ui.Box RANK = new Ui.Box(160, 845, 119, 115);
     private final Region[] birds = new Region[8];
     private static final float[][] BIRD_POS = {
             {178, 320, 1.00f},
@@ -29,8 +33,15 @@ public class MenuScene extends Scene {
     private float mTime;
 
     @Override
-    public void enter(Assets assets) {
-        this.assets = assets;
+    void enter(Assets assets, GameStore store) {
+        super.enter(assets, store);
+        Audio.setPaused(false);
+        Audio.bgm("Sounds/BGM/Main_bgm.mp3");
+    }
+
+    @Override
+    void bindAssets(Assets assets) {
+        super.bindAssets(assets);
         sky = assets.get(PLIST_BG_A, "main_bg_c@2x.png");
         treesA = assets.get(PLIST_BG_A, "main_trees_a@2x.png");
         treesB = assets.get(PLIST_BG_A, "main_trees_b@2x.png");
@@ -46,12 +57,10 @@ public class MenuScene extends Scene {
         for (int i = 0; i < birds.length; i++) {
             birds[i] = assets.get(PLIST_MENU, BIRD_FRAMES[i]);
         }
-        Audio.bgm("Sounds/BGM/Main_bgm.mp3");
-        Log.i("BirzzleRemake", "MenuScene ready");
     }
 
     @Override
-    public void update(float dt) {
+    public void update(float dt, double activeSeconds) {
         mTime += dt;
     }
 
@@ -68,12 +77,12 @@ public class MenuScene extends Scene {
             g.draw(title, 60, 70 + (float) Math.sin(mTime * 1.1) * 4, 536, 181, 1f);
         }
         if (sign != null) g.draw(sign, 219, 290, 380, 551, 1f);
-        if (btnClassic != null) g.draw(btnClassic, 302, 400, 225, 95, 1f);
-        if (btnPandora != null) g.draw(btnPandora, 302, 515, 225, 95, 1f);
-        if (btnIce != null) g.draw(btnIce, 302, 628, 225, 95, 1f);
-        if (btnGreen != null) g.draw(btnGreen, 300, 732, 227, 95, 1f);
-        if (option != null) g.draw(option, 33, 818, 106, 106, 1f);
-        if (rank != null) g.draw(rank, 160, 845, 119, 119, 1f);
+        drawButton(g, btnClassic, CLASSIC);
+        drawButton(g, btnPandora, PANDORA);
+        drawButton(g, btnIce, FROST);
+        drawButton(g, btnGreen, CANOPY);
+        drawButton(g, option, OPTIONS);
+        g.draw(rank, RANK.x(), RANK.y(), RANK.w(), RANK.w(), 1f);
         for (int i = 0; i < birds.length; i++) {
             if (birds[i] == null) continue;
             float bob = (float) Math.sin(mTime * 2.0 + i * 0.9) * 6f;
@@ -81,16 +90,23 @@ public class MenuScene extends Scene {
         }
     }
 
+    private void drawButton(Gfx g, Region sprite, Ui.Box box) {
+        g.draw(sprite, box.x(), box.y(), box.w(), box.h(), 1f);
+    }
+
     @Override
     public Scene onTouch(int action, float x, float y) {
-        if (action != 1) return null;
+        int button = tap(action, x, y, CLASSIC, PANDORA, FROST, CANOPY, OPTIONS, RANK);
+        if (button < 0) return null;
         Audio.sfx("buttonclick.ogg");
-        if (x >= 302 && x <= 527 && y >= 400 && y <= 495) {
-            return new PandoraScene(true);
-        }
-        if (x >= 302 && x <= 527 && y >= 515 && y <= 610) {
-            return new PandoraScene();
-        }
-        return null;
+        return switch (button) {
+            case 0 -> new PandoraScene(GameMode.CLASSIC);
+            case 1 -> new PandoraScene(GameMode.PANDORA);
+            case 2 -> new PandoraScene(GameMode.FROST);
+            case 3 -> new PandoraScene(GameMode.CANOPY);
+            case 4 -> new ProfileScene(ProfileScene.Page.OPTIONS);
+            case 5 -> new ProfileScene(ProfileScene.Page.RANK);
+            default -> null;
+        };
     }
 }

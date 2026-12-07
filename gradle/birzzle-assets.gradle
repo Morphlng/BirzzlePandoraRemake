@@ -1,227 +1,214 @@
-// Downloads the original Birzzle Pandora APK and extracts only the sprite atlases and sounds
-// from it, so this repository stays free of copyrighted binaries.
-//
-// Two official mirrors are tried in order (Gitee first: it is much faster from mainland China):
-//   gitee  -> a .zip that *contains* the APK (Gitee requires archive uploads)
-//   github -> the raw .apk
-// The script detects which one it got by looking for an .apk entry inside the download, so the
-// nested archive is handled transparently - no configuration needed.
-//
-//   ./gradlew assembleDebug                          # auto: gitee, then github
-//   ./gradlew assembleDebug -PbirzzleSource=github   # pin a mirror
-//   ./gradlew assembleDebug -PbirzzleApk=/path.apk   # use a local copy, no network at all
-//   BIRZZLE_APK=/path.apk ./gradlew assembleDebug    # same, via environment variable
-//   -PbirzzleApkUrl=https://mirror/x.apk|.zip        # any custom mirror
-//
-// The resolved APK is cached in $GRADLE_USER_HOME/caches/birzzle, so `clean` never re-downloads.
-
+import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
-def SOURCES = [
-        [name: 'gitee', url: 'https://gitee.com/Morphlng/BirzzlePandoraRemake/releases/download/Birzzle_Official_2.21/Birzzle_2.21_APKPure.zip'],
-        [name: 'github', url: 'https://github.com/Morphlng/BirzzlePandoraRemake/releases/download/Birzzle_Official_2.21/Birzzle_2.21_APKPure.apk'],
+def official = [
+        gitee: 'https://gitee.com/Morphlng/BirzzlePandoraRemake/releases/download/Birzzle_Official_2.21/Birzzle_2.21_APKPure.zip',
+        github: 'https://github.com/Morphlng/BirzzlePandoraRemake/releases/download/Birzzle_Official_2.21/Birzzle_2.21_APKPure.apk'
 ]
-def APK_NAME = 'Birzzle_2.21_APKPure.apk'
-def WANTED = ['assets/Images/', 'assets/Sounds/']
-def MIN_APK_BYTES = 20L * 1024 * 1024
-
+def officialDigest = '7ec6df0c39abbcd5e76693e89cb3767e1ae1e3de6cad21613864898932e4a3a9'
+def apkName = 'Birzzle_2.21_APKPure.apk'
+def required = [
+        'Images/main_menu/mainmenu_a_RETINA',
+        'Images/main_menu/mainmenu_b_RETINA',
+        'Images/main_menu/main_bg_a_RETINA',
+        'Images/main_menu/main_bg_b_RETINA',
+        'Images/GameOver/gameover_RETINA',
+        'Images/character/Character_RETINA',
+        'Images/stage_classic/numbers_RETINA',
+        'Images/stage_classic/stage_RETINA',
+        'Images/stage_pandora/pandora_front_RETINA',
+        'Images/stage_pandora/pandora_stage_RETINA',
+        'Images/stage_pandora/pandora_numbers_RETINA',
+        'Images/stage_pandora/pandora_combo_RETINA',
+        'Images/item_pandora/pandora_box_letter_RETINA',
+        'Images/item_effect/cloud_RETINA',
+        'Images/item_effect/effectbomb_RETINA',
+        'Images/item_effect/effectfirebird_RETINA'
+].collectMany { ["${it}.plist".toString(), "${it}.png".toString()] } + [
+        'Images/main_menu/main_menu_greenplanet_RETINA.png',
+        'Images/stage_classic/stage_bg_RETINA.png',
+        'Images/stage_classic/stage_tree_RETINA.png',
+        'Images/stage_classic/stage_tree_grass_RETINA.png',
+        'Images/stage_pandora/pandora_bg_B_RETINA.png',
+        'Images/stage_pandora/pandora_grid_RETINA.png',
+        'Sounds/BGM/Main_bgm.mp3',
+        'Sounds/BGM/pandora_bgm.mp3',
+        'Sounds/BGM/Play_bgm_long.mp3',
+        'Sounds/BGM/Birzzle_HurryUp.mp3',
+        'Sounds/SFX/Bird_remove.ogg'
+]
 def outputDir = layout.buildDirectory.dir('generated/birzzleAssets')
+def marker = layout.buildDirectory.file('generated/birzzleAssets.sha256')
 def cacheDir = new File(gradle.gradleUserHomeDir, 'caches/birzzle')
-def apkCache = new File(cacheDir, APK_NAME)
+def localApk = providers.gradleProperty('birzzleApk').orElse(providers.environmentVariable('BIRZZLE_APK'))
+def source = providers.gradleProperty('birzzleSource')
+def customUrl = providers.gradleProperty('birzzleApkUrl')
 
 tasks.register('fetchAssets') {
     group = 'birzzle'
-    description = 'Download the original APK (once) and extract Images/ + Sounds/ from it.'
+    description = 'Verify and extract the Birzzle image and sound inputs.'
+    inputs.property('mirror', source.orElse(''))
+    inputs.property('customUrl', customUrl.orElse(''))
+    if (localApk.isPresent()) inputs.file(project.file(localApk.get()))
+    outputs.dir(outputDir)
+    outputs.file(marker)
+    // A mirror cache can be replaced without changing the Gradle properties.
+    outputs.upToDateWhen { localApk.isPresent() }
 
     doLast {
-        def outDir = outputDir.get().asFile
-        if (new File(outDir, 'Images').isDirectory() && new File(outDir, 'Sounds').isDirectory()) {
-            return // already extracted into this build directory
-        }
-
-        File apk = locateApk(project, cacheDir, apkCache, SOURCES, APK_NAME, MIN_APK_BYTES, logger)
-        logger.lifecycle("[birzzle] apk sha256=" + sha256(apk).substring(0, 16) + "... (" +
-                apk.length().intdiv(1024L * 1024L) + " MB)")
-
-        // Extract Images/ + Sounds/ into a staging dir, then swap it in.
-        def stage = new File(outDir.parentFile, 'birzzleAssets.tmp')
-        stage.deleteDir()
-        int extracted = 0
-        new ZipFile(apk).withCloseable { zip ->
-            for (def entry : zip.entries()) {
-                if (entry.directory) continue
-                if (!WANTED.any { entry.name.startsWith(it) }) continue
-                def target = new File(stage, entry.name.substring('assets/'.length()))
-                target.parentFile.mkdirs()
-                zip.getInputStream(entry).withStream { input ->
-                    target.withOutputStream { output -> output << input }
-                }
-                extracted++
-            }
-        }
-        if (extracted == 0 || !new File(stage, 'Images').isDirectory()) {
-            throw new GradleException("No assets/Images or assets/Sounds inside ${apk}.")
-        }
-        outDir.deleteDir()
-        if (!stage.renameTo(outDir)) {
-            project.copy { from stage; into outDir }
-            stage.deleteDir()
-        }
-        logger.lifecycle("[birzzle] extracted ${extracted} files -> ${outDir}")
+        File input = localApk.isPresent() ? project.file(localApk.get()) :
+                resolveApk(cacheDir, apkName, official, officialDigest, source.orNull, customUrl.orNull, required, logger)
+        if (!input.isFile()) throw new GradleException("Birzzle APK does not exist: ${input}")
+        String digest = sha256(input)
+        File out = outputDir.get().asFile
+        File stamp = marker.get().asFile
+        if (!localApk.isPresent() && stamp.isFile() && stamp.getText('UTF-8').trim() == digest &&
+                matchesArchive(input, out, required)) return
+        replaceAssets(input, out, stamp, digest, required)
+        logger.lifecycle("[birzzle] extracted verified assets (SHA-256 ${digest.take(16)}...)")
     }
 }
 
-/** Manual override -> cache -> mirrors, in that order. */
-File locateApk(project, File cacheDir, File apkCache, List sources, String name, long minBytes, logger) {
-    def overridePath = project.findProperty('birzzleApk') ?: System.getenv('BIRZZLE_APK')
-    if (overridePath) {
-        def f = project.file(overridePath)
-        if (!f.isFile()) throw new GradleException("-PbirzzleApk does not exist: ${f}")
-        logger.lifecycle("[birzzle] using local APK: ${f}")
-        return f
+File resolveApk(File cache, String name, Map mirrors, String expected, String pinned, String customUrl,
+                List<String> required, logger) {
+    Map candidates = mirrors
+    if (customUrl) {
+        candidates = [custom: customUrl]
+    } else if (pinned) {
+        if (!mirrors.containsKey(pinned)) throw new GradleException("Unknown -PbirzzleSource=${pinned}")
+        candidates = [(pinned): mirrors[pinned]]
     }
-    if (apkCache.isFile() && looksLikeBirzzleApk(apkCache, minBytes)) {
-        logger.lifecycle("[birzzle] using cached APK: ${apkCache}")
-        return apkCache
-    }
-
-    def list = sources
-    def pinned = project.findProperty('birzzleSource')
-    if (pinned) {
-        list = sources.findAll { it.name == pinned }
-        if (list.isEmpty()) {
-            throw new GradleException("Unknown -PbirzzleSource=${pinned}. Use one of: " +
-                    sources.collect { it.name }.join(', '))
-        }
-    }
-    def customUrl = project.findProperty('birzzleApkUrl')
-    if (customUrl) list = [[name: 'custom', url: customUrl]]
+    Files.createDirectories(cache.toPath())
+    String customKey = customUrl ? java.util.HexFormat.of().formatHex(
+            MessageDigest.getInstance('SHA-256').digest(customUrl.getBytes('UTF-8'))) : null
+    File cached = new File(cache, customKey ? "${customKey}.apk" : name)
+    String digest = customUrl ? null : expected
+    if (validApk(cached, digest, required)) return cached
 
     def failures = []
-    for (def src : list) {
-        logger.lifecycle("[birzzle] downloading from ${src.name}...")
-        logger.lifecycle("[birzzle] ${src.url}")
-        File raw = null
+    for (def candidate : candidates) {
+        File raw = File.createTempFile('bird-download-', '.part', cache)
+        File staged = File.createTempFile('bird-apk-', '.part', cache)
         try {
-            raw = downloadTo(src.url, new File(cacheDir, "download-${src.name}.part"), logger)
-            File apk = unwrapApk(raw, apkCache, logger)
-            if (!looksLikeBirzzleApk(apk, minBytes)) {
-                throw new GradleException("download does not look like the Birzzle APK")
-            }
-            return apk
-        } catch (Exception e) {
-            failures << "${src.name}: ${e.message}"
-            logger.warn("[birzzle] ${src.name} failed: ${e.message}")
+            logger.lifecycle("[birzzle] fetching from ${candidate.key}")
+            download(candidate.value, raw)
+            unpackDownload(raw, staged)
+            if (!validApk(staged, digest, required)) throw new GradleException('APK failed checksum or asset validation')
+            Files.move(staged.toPath(), cached.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            return cached
+        } catch (Exception error) {
+            failures << "${candidate.key}: ${error.message}"
         } finally {
-            raw?.delete()
+            raw.delete()
+            staged.delete()
         }
     }
-    throw new GradleException(
-            "Could not obtain the original Birzzle APK.\n" +
-            failures.collect { "  - ${it}" }.join('\n') + "\n" +
-            "Download it manually and build with:\n" +
-            "  ./gradlew assembleDebug -PbirzzleApk=/path/to/${name}")
+    throw new GradleException("Could not obtain the Birzzle APK. Use -PbirzzleApk=/path/to/${name}.\n" +
+            failures.join('\n'))
 }
 
-/**
- * Gitee only accepts archives, GitHub serves the .apk directly. An APK is itself a zip, so the
- * only reliable test is "does this archive contain an .apk entry?".
- */
-File unwrapApk(File raw, File apkCache, logger) {
-    ZipFile zip = new ZipFile(raw)
+boolean validApk(File apk, String expected, List<String> required) {
+    if (!apk.isFile() || (expected && sha256(apk) != expected)) return false
     try {
-        def inner = null
-        for (def entry : zip.entries()) {
-            if (entry.directory) continue
-            if (!entry.name.toLowerCase().endsWith('.apk')) continue
-            if (inner == null || entry.size > inner.size) inner = entry
+        return new ZipFile(apk).withCloseable { archive ->
+            required.every { archive.getEntry("assets/${it}")?.size > 0 }
         }
-        apkCache.parentFile.mkdirs()
-        apkCache.delete()
-        if (inner == null) {
-            // Already an APK: just move it into the cache.
-            if (!raw.renameTo(apkCache)) {
-                raw.withInputStream { input -> apkCache.withOutputStream { it << input } }
-            }
-            return apkCache
-        }
-        logger.lifecycle("[birzzle] archive contains ${inner.name}, unpacking...")
-        zip.getInputStream(inner).withStream { input ->
-            apkCache.withOutputStream { output -> output << input }
-        }
-        return apkCache
-    } finally {
-        zip.close()
-    }
-}
-
-File downloadTo(String url, File target, logger) {
-    target.parentFile.mkdirs()
-    target.delete()
-    def conn = new URL(url).openConnection()
-    conn.instanceFollowRedirects = true            // both mirrors answer with redirects
-    conn.connectTimeout = 60_000
-    conn.readTimeout = 120_000
-    conn.setRequestProperty('User-Agent', 'BirzzlePandoraRemake-gradle')
-    try {
-        if (conn.responseCode != 200) {
-            throw new GradleException("HTTP ${conn.responseCode}")
-        }
-        long total = conn.contentLengthLong
-        byte[] buffer = new byte[256 * 1024]
-        long done = 0L
-        long nextLog = 5L * 1024 * 1024
-        conn.inputStream.withStream { input ->
-            target.withOutputStream { output ->
-                int n
-                while ((n = input.read(buffer)) > 0) {
-                    output.write(buffer, 0, n)
-                    done += n
-                    if (done >= nextLog) {
-                        def mb = done.intdiv(1024L * 1024L)
-                        logger.lifecycle(total > 0
-                                ? "[birzzle]   ${mb} / ${total.intdiv(1024L * 1024L)} MB"
-                                : "[birzzle]   ${mb} MB")
-                        nextLog += 5L * 1024 * 1024
-                    }
-                }
-            }
-        }
-        if (target.length() < 1_000_000L) {
-            throw new GradleException("download too small (${target.length()} bytes)")
-        }
-        return target
-    } catch (Exception e) {
-        target.delete()
-        throw e
-    }
-}
-
-boolean looksLikeBirzzleApk(File f, long minBytes) {
-    if (!f.isFile() || f.length() < minBytes) return false
-    boolean found = false
-    try {
-        new ZipFile(f).withCloseable { zip ->
-            for (def entry : zip.entries()) {
-                if (entry.name.startsWith('assets/Images/')) {
-                    found = true
-                    break
-                }
-            }
-        }
-    } catch (Exception ignored) {
+    } catch (IOException ignored) {
         return false
     }
-    return found
 }
 
-String sha256(File f) {
-    def md = MessageDigest.getInstance('SHA-256')
-    f.withInputStream { input ->
-        byte[] buf = new byte[64 * 1024]
-        int n
-        while ((n = input.read(buf)) > 0) md.update(buf, 0, n)
+void download(String url, File output) {
+    def connection = new URI(url).toURL().openConnection()
+    if (!(connection instanceof HttpURLConnection)) throw new GradleException('Use an HTTPS or HTTP mirror')
+    connection.connectTimeout = (int) TimeUnit.SECONDS.toMillis(60)
+    connection.readTimeout = (int) TimeUnit.SECONDS.toMillis(120)
+    connection.setRequestProperty('User-Agent', 'BirzzlePandoraRemake-gradle')
+    try {
+        if (connection.responseCode != 200) throw new GradleException("HTTP ${connection.responseCode}")
+        connection.inputStream.withCloseable { input ->
+            output.withOutputStream { input.transferTo(it) }
+        }
+    } finally {
+        connection.disconnect()
     }
-    return md.digest().collect { String.format('%02x', it) }.join('')
+}
+
+void unpackDownload(File raw, File staged) {
+    new ZipFile(raw).withCloseable { archive ->
+        def nested = archive.entries().findAll { !it.directory && it.name.toLowerCase(Locale.ROOT).endsWith('.apk') }
+        if (nested.isEmpty()) {
+            raw.withInputStream { input -> staged.withOutputStream { input.transferTo(it) } }
+        } else {
+            archive.getInputStream(nested.max { it.size }).withCloseable { input ->
+                staged.withOutputStream { input.transferTo(it) }
+            }
+        }
+    }
+}
+
+boolean complete(File output, List<String> required) {
+    return required.every { new File(output, it).isFile() && new File(output, it).length() > 0 }
+}
+
+boolean includesAsset(entry) {
+    return !entry.directory && (entry.name.startsWith('assets/Images/') || entry.name.startsWith('assets/Sounds/'))
+}
+
+boolean matchesArchive(File apk, File output, List<String> required) {
+    if (!complete(output, required)) return false
+    return new ZipFile(apk).withCloseable { archive ->
+        archive.entries().every { entry ->
+            if (!includesAsset(entry)) return true
+            File extracted = new File(output, entry.name.substring('assets/'.length()))
+            return extracted.isFile() && extracted.length() == entry.size
+        }
+    }
+}
+
+void replaceAssets(File apk, File out, File stamp, String digest, List<String> required) {
+    Files.createDirectories(out.parentFile.toPath())
+    File stage = Files.createTempDirectory(out.parentFile.toPath(), 'birzzle-stage-').toFile()
+    File previous = new File(out.parentFile, stage.name + '-previous')
+    boolean installed = false
+    try {
+        Set<String> names = new HashSet<>()
+        new ZipFile(apk).withCloseable { archive ->
+            for (def entry : archive.entries()) {
+                if (!includesAsset(entry)) continue
+                String name = entry.name.substring('assets/'.length())
+                if (name.contains('\\') || name.contains(':') ||
+                        name.split('/', -1).any { !it || it == '.' || it == '..' || it.endsWith('.') || it.endsWith(' ') } ||
+                        !names.add(name.toLowerCase(Locale.ROOT))) {
+                    throw new GradleException("Invalid or duplicate asset entry: ${entry.name}")
+                }
+                def target = stage.toPath().resolve(name).normalize()
+                if (!target.startsWith(stage.toPath())) throw new GradleException("Invalid asset path: ${entry.name}")
+                Files.createDirectories(target.parent)
+                archive.getInputStream(entry).withCloseable { input -> Files.copy(input, target) }
+            }
+        }
+        if (!complete(stage, required)) throw new GradleException("Required game assets are missing from ${apk}")
+        if (out.exists()) Files.move(out.toPath(), previous.toPath())
+        try {
+            Files.move(stage.toPath(), out.toPath())
+            installed = true
+        } finally {
+            if (!installed && previous.exists()) Files.move(previous.toPath(), out.toPath())
+        }
+        stamp.setText(digest + '\n', 'UTF-8')
+    } finally {
+        stage.deleteDir()
+        if (installed) previous.deleteDir()
+    }
+}
+
+String sha256(File file) {
+    def digest = MessageDigest.getInstance('SHA-256')
+    file.withInputStream { input ->
+        new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream())
+    }
+    return java.util.HexFormat.of().formatHex(digest.digest())
 }
