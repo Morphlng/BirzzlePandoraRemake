@@ -137,6 +137,10 @@ public class PandoraScene extends Scene {
     private float comboDeadline;
 
     private float riseTimer;
+    private boolean matchPending;
+    private float matchGrace;
+    private float matchPendingTotal;
+    private boolean[][] pendingMatch;
     private int classicLevel;
     private int levelCleared;
     private float dropCredit;
@@ -398,6 +402,10 @@ public class PandoraScene extends Scene {
         pendingPowers.clear();
         phase = PH_IDLE;
         phaseT = 0f;
+        matchPending = false;
+        matchGrace = 0f;
+        matchPendingTotal = 0f;
+        pendingMatch = new boolean[columns][rows];
         chain = 0;
         swapPhase = 0;
         swapT = 0f;
@@ -487,6 +495,13 @@ public class PandoraScene extends Scene {
         updatePhase(dt);
         updateBirds(dt);
         updateShuffle(dt);
+        if (matchPending) {
+            matchGrace -= dt;
+            matchPendingTotal += dt;
+            if (selX < 0 && (matchGrace <= 0f || matchPendingTotal >= 3f)) {
+                startResolve();
+            }
+        }
 
         if (pendingSrc >= 0 && state == PLAY && !busy()) applyPendingThrow();
 
@@ -661,8 +676,48 @@ public class PandoraScene extends Scene {
 
     private void startResolve() {
         if (phase != PH_IDLE) return;
+        matchPending = false;
+        matchPendingTotal = 0f;
+        if (pendingMatch != null) {
+            for (int x = 0; x < columns; x++) {
+                for (int y = 0; y < rows; y++) pendingMatch[x][y] = false;
+            }
+        }
         if (mTime > comboDeadline) chain = 0;
         stepResolve();
+    }
+
+    private void beginMatchGrace() {
+        if (phase != PH_IDLE) return;
+        List<List<BoardRules.Cell>> groups = BoardRules.matches(tiles());
+        if (groups.isEmpty()) {
+            cancelMatchGrace();
+            return;
+        }
+        if (pendingMatch == null) pendingMatch = new boolean[columns][rows];
+        for (int x = 0; x < columns; x++) {
+            for (int y = 0; y < rows; y++) pendingMatch[x][y] = false;
+        }
+        for (List<BoardRules.Cell> group : groups) {
+            for (BoardRules.Cell cell : group) pendingMatch[cell.x()][cell.y()] = true;
+        }
+        if (!matchPending) {
+            matchPending = true;
+            matchPendingTotal = 0f;
+            Audio.sfx("Bird_vibration.ogg");
+        }
+        matchGrace = 0.85f;
+    }
+
+    private void cancelMatchGrace() {
+        matchPending = false;
+        matchGrace = 0f;
+        matchPendingTotal = 0f;
+        if (pendingMatch != null) {
+            for (int x = 0; x < columns; x++) {
+                for (int y = 0; y < rows; y++) pendingMatch[x][y] = false;
+            }
+        }
     }
 
     private void stepResolve() {
@@ -870,7 +925,7 @@ public class PandoraScene extends Scene {
                 riseRows(false);
                 if (state != PLAY) return;
             }
-            if (hasMatch()) startResolve();
+            if (hasMatch()) beginMatchGrace();
             return;
         }
         if (!closing && !objective.won()) {
@@ -978,7 +1033,7 @@ public class PandoraScene extends Scene {
             if (!classic && density() < 0.34f) {
                 riseTimer = Math.max(riseTimer, riseInterval() - 1.1f);
             }
-            if (hasMatch()) startResolve();
+            if (hasMatch()) beginMatchGrace();
             else if (challenge) schedulePlayabilityFix();
         } else {
             schedulePlayabilityFix();
@@ -1038,7 +1093,17 @@ public class PandoraScene extends Scene {
                         g.setAdditive(false);
                     }
                 }
+                float matchPulse = 0f;
+                if (matchPending && pendingMatch != null && pendingMatch[x][y]) {
+                    matchPulse = (float) Math.sin(mTime * 42f + x * 1.7f + y * 2.3f);
+                    cx += matchPulse * 3.0f;
+                    cy += (float) Math.cos(mTime * 37f + x * 2.1f + y * 1.3f) * 2.2f;
+                    sc *= 1.04f + 0.04f * matchPulse;
+                }
                 drawBirdValue(g, b, cx + dx, cy + dy, sc, sc, 1f);
+                if (matchPulse != 0f) {
+                    drawWhiteFlash(g, b, cx + dx, cy + dy, sc, 0.22f + 0.10f * Math.abs(matchPulse));
+                }
                 if (hint) {
                     if (challenge) assets.ui().block(g, cx - 21, cy - 34, 42, 4, 0xffffff, 0.8f);
                     float hp = 0.5f + 0.5f * (float) Math.sin(mTime * 8f);
@@ -1669,11 +1734,8 @@ public class PandoraScene extends Scene {
             if (bb != null) dump.append(y).append(':').append(bb.val).append(' ');
         }
         Log.i("BirzzleMove", "throw " + src + " -> " + tgt + " h=" + height + " col=" + dump);
-        if (hasMatch()) startResolve();
-        else {
-            idleTime = 0;
-            hintMove = null;
-        }
+        if (hasMatch()) beginMatchGrace();
+        else cancelMatchGrace();
     }
 
     private void applyPendingThrow() {

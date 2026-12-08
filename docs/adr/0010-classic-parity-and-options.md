@@ -43,6 +43,10 @@ toggles and a home button. Login and in-app purchases are intentionally out of s
   (level 1 never auto-rises). Normal pressure is a **bottom line-up** (`LineUp`); a level-up drops a
   full seven-bird row from the **top** (`PrepareUpperLine`/`DropUpperLine`), which is the row seen
   under the fence in the original.
+- A formed group does not pop instantly. `CBird::GetExplodeCount` returns **0.85 s** (0.7 s on
+  the fast path); the birds vibrate and that timer restarts whenever a new same-color bird joins
+  the group. This is the window that lets a 3 grow into a 4/5 before execution. The port uses the
+  same 0.85 s, keeps input live during the shake, and caps one group at 3 s so it cannot stall.
 - Power birds are ordinary color tiles that also carry a kind. A group of 4/5/6/7 spawns the
   original item sprite — `itemBomb`, `itemFirebird`, `itemLightning`, `itemBlackhole`. They are
   not tappable; they activate when matched with two more same-color birds, exactly like the
