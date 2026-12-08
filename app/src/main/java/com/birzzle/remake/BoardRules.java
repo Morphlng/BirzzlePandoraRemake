@@ -63,7 +63,20 @@ final class BoardRules {
     }
 
     private static boolean movable(int tile) {
-        return normal(tile);
+        return colorOf(tile) >= 0;
+    }
+
+    /**
+     * Stacking rule: a bird can be lifted when at least one of its four neighbours inside the board
+     * is empty. The frame, the floor and the open sky above row 0 are walls, not gaps — otherwise
+     * every bird on the bottom row or in an edge column would be liftable even when boxed in.
+     */
+    static boolean canPick(int[][] tiles, int x, int y) {
+        if (!inside(tiles, x, y) || tiles[x][y] == EMPTY) return false;
+        return x > 0 && tiles[x - 1][y] == EMPTY
+                || x < tiles.length - 1 && tiles[x + 1][y] == EMPTY
+                || y > 0 && tiles[x][y - 1] == EMPTY
+                || y < tiles[0].length - 1 && tiles[x][y + 1] == EMPTY;
     }
 
     static boolean swapMakesMatch(int[][] tiles, Cell a, Cell b) {

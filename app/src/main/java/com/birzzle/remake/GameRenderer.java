@@ -3,7 +3,6 @@ package com.birzzle.remake;
 import android.content.Context;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
-import android.os.SystemClock;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -56,11 +55,6 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             mGfx.begin();
             mScene.draw(mGfx);
             mGfx.end();
-        }
-        long spent = System.nanoTime() - now;
-        long frame = 16_666_667L;
-        if (spent < frame) {
-            SystemClock.sleep((frame - spent) / 1_000_000L);
         }
     }
 

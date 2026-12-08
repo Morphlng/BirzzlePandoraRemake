@@ -12,9 +12,34 @@ final class BoardRegression {
         freeMoves();
         deadlockScheduling();
         powerTargets();
+        stackingPicks();
         collectionAndSettlement();
         objectives();
         System.out.println("Board, objectives, collection and settlement checks passed.");
+    }
+
+    private static void stackingPicks() {
+        int[][] tiles = BoardRules.read(7, 5, (x, y) -> BoardRules.EMPTY);
+        tiles[3][4] = 0;
+        tiles[2][4] = 1;
+        tiles[4][4] = 2;
+        tiles[3][3] = 3;
+        check(!BoardRules.canPick(tiles, 3, 4),
+                "a floor bird boxed in on three sides stays put: the floor is not a gap");
+        tiles[3][3] = BoardRules.EMPTY;
+        check(BoardRules.canPick(tiles, 3, 4), "an empty cell above frees the bird");
+        check(!BoardRules.canPick(tiles, 3, 3), "an empty cell is not pickable");
+        check(!BoardRules.canPick(tiles, 7, 4) && !BoardRules.canPick(tiles, -1, 4),
+                "out-of-board cells are not pickable");
+
+        int[][] wall = BoardRules.read(7, 5, (x, y) -> BoardRules.EMPTY);
+        for (int y = 0; y < 5; y++) {
+            wall[0][y] = y % BoardRules.COLORS;
+            wall[1][y] = (y + 1) % BoardRules.COLORS;
+        }
+        check(!BoardRules.canPick(wall, 0, 0), "the frame and the sky above row 0 are walls");
+        check(!BoardRules.canPick(wall, 0, 4), "so is the floor: edge birds get no free pass");
+        check(BoardRules.canPick(wall, 1, 2), "a bird beside an empty column is liftable");
     }
 
     private static void deadlockScheduling() {
@@ -105,7 +130,7 @@ final class BoardRegression {
         int[] sizes = {9, 8, 11, 36};
         for (int i = 0; i < sizes.length; i++) {
             tiles[ORIGIN.x()][ORIGIN.y()] = BoardRules.Power.tileFor(4, 4 + i);
-            check(!BoardRules.canSwap(tiles, ORIGIN, new BoardRules.Cell(2, 3)), "powers use activation");
+            check(BoardRules.canSwap(tiles, ORIGIN, new BoardRules.Cell(2, 3)), "power birds are draggable");
             boolean[][] blast = BoardRules.blast(tiles, ORIGIN);
             int hits = 0;
             for (boolean[] column : blast) for (boolean hit : column) if (hit) hits++;
