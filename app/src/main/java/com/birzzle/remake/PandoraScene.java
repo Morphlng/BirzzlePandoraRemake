@@ -495,7 +495,7 @@ public class PandoraScene extends Scene {
         updatePhase(dt);
         updateBirds(dt);
         updateShuffle(dt);
-        if (matchPending) {
+        if (matchPending && birdsSettled()) {
             matchGrace -= dt;
             matchPendingTotal += dt;
             if (selX < 0 && (matchGrace <= 0f || matchPendingTotal >= 3f)) {
