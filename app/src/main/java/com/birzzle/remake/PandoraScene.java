@@ -137,6 +137,9 @@ public class PandoraScene extends Scene {
     private int swX1, swY1, swX2, swY2;
     private int pendingSrc = -1, pendingTgt = -1;
     private Bird pendingBird;
+    private float throwFromX, throwFromY;
+    /** The bird in hand. It is still in the grid, but it is drawn at the finger only. */
+    private Bird held;
     private float comboDeadline;
 
     private float riseTimer;
@@ -148,12 +151,16 @@ public class PandoraScene extends Scene {
     private int levelCleared;
     private float dropTimer;
     private float refillTimer;
+    private int refillRows;
     private boolean previewReady;
     private int[] previewColors;
     private static final float PREVIEW_Y = 130f;
-    /** Classic tops the board up one bird at a time, by count, never by whole rows. */
+    /**
+     * A sparse Classic board is topped up the way the original does it: whole rows come up from
+     * under the floor and lift the pile, one or two at a time, never single birds dropped in.
+     */
     private static final int REFILL_MIN = 12;
-    private static final float REFILL_STEP = 0.18f;
+    private static final float REFILL_STEP = 0.26f;
     private boolean dangerPending;
     private float dangerTimer;
     private boolean topAlertPlayed;
@@ -381,6 +388,7 @@ public class PandoraScene extends Scene {
         levelCleared = 0;
         dropTimer = 0f;
         refillTimer = 0f;
+        refillRows = 0;
         previewReady = false;
         previewColors = new int[columns];
         score = 0;
@@ -422,6 +430,7 @@ public class PandoraScene extends Scene {
         swapT = 0f;
         pendingSrc = pendingTgt = -1;
         pendingBird = null;
+        held = null;
         comboDeadline = 0f;
         idleTime = 0f;
         hintMove = null;
@@ -510,8 +519,7 @@ public class PandoraScene extends Scene {
             matchGrace -= dt;
             matchPendingTotal += dt;
             if (matchGrace <= 0f || matchPendingTotal >= 3f) {
-                // A bird held in hand must not freeze a group that is already vibrating.
-                if (selX >= 0) cancelSelection();
+                // The bird in hand is not part of the group: it stays in hand while the board pops.
                 startResolve();
             }
         }
@@ -523,11 +531,13 @@ public class PandoraScene extends Scene {
             }
         }
         if (classic && state == PLAY && !busy() && !matchPending) {
-            if (birdCount() < REFILL_MIN) {
+            if (refillRows <= 0 && birdCount() < REFILL_MIN) armRefill();
+            if (refillRows > 0) {
                 refillTimer += dt;
                 if (refillTimer >= REFILL_STEP) {
                     refillTimer = 0f;
-                    addFallingBird();
+                    refillRows--;
+                    riseRows(false);
                 }
             } else {
                 refillTimer = 0f;
@@ -662,7 +672,7 @@ public class PandoraScene extends Scene {
                 for (int y = 0; y < rows; y++) {
                     Bird b = grid[x][y];
                     if (b == null) continue;
-                    if (dragging && x == selX && y == selY) continue;
+                    if (dragging && b == held) continue;
                     float tx = cellCx(b.gx);
                     float ty = cellCy(b.gy);
                     b.vx += ((tx - b.x) * SPRING_K - b.vx * SPRING_D) * h;
@@ -716,6 +726,15 @@ public class PandoraScene extends Scene {
         }
         if (mTime > comboDeadline) chain = 0;
         stepResolve();
+    }
+
+    /**
+     * A match the board made by itself (a rising row, the upper row, a refill) explodes right away:
+     * the original gives the 0.85 s hesitation to the player's own throw, not to the board.
+     */
+    private void autoResolve() {
+        if (phase == PH_IDLE) startResolve();
+        else beginMatchGrace();
     }
 
     private void beginMatchGrace() {
@@ -859,6 +878,7 @@ public class PandoraScene extends Scene {
     }
 
     private void markClear(boolean[][] remove) {
+        if (held != null && selX >= 0 && remove[selX][selY]) cancelSelection();
         for (int x = 0; x < columns; x++) {
             for (int y = 0; y < rows; y++) {
                 Bird bird = grid[x][y];
@@ -918,6 +938,22 @@ public class PandoraScene extends Scene {
             }
         }
         objective.finishClear();
+        resyncHeld();
+    }
+
+    /** A clear can shift or remove the cell under a held bird; follow it, or drop the hold. */
+    private void resyncHeld() {
+        if (held == null) return;
+        for (int x = 0; x < columns; x++) {
+            for (int y = 0; y < rows; y++) {
+                if (grid[x][y] == held) {
+                    selX = x;
+                    selY = y;
+                    return;
+                }
+            }
+        }
+        cancelSelection();
     }
 
     private void finishResolve() {
@@ -946,7 +982,7 @@ public class PandoraScene extends Scene {
                 Audio.sfx("pandora_up.ogg");
                 preparePreviewRow();
             }
-            if (hasMatch()) beginMatchGrace();
+            if (hasMatch()) autoResolve();
             return;
         }
         if (!closing && !objective.won()) {
@@ -1044,7 +1080,8 @@ public class PandoraScene extends Scene {
             moved = true;
         }
         if (moved) {
-            cancelSelection();
+            // A row sliding in under the finger must not drop the bird in hand; just re-anchor it.
+            resyncHeld();
             hintMove = null;
             idleTime = 0;
             hintTimer = 0;
@@ -1054,7 +1091,7 @@ public class PandoraScene extends Scene {
             if (!classic && density() < 0.34f) {
                 riseTimer = Math.max(riseTimer, riseInterval() - 1.1f);
             }
-            if (hasMatch()) beginMatchGrace();
+            if (hasMatch()) autoResolve();
             else if (challenge) schedulePlayabilityFix();
         } else {
             schedulePlayabilityFix();
@@ -1062,37 +1099,16 @@ public class PandoraScene extends Scene {
     }
 
     /**
-     * Count-based top-up for Classic: one bird at a time into the shallowest column that still has
-     * headroom. It never lifts the rest of the pile, so a tall column is not shoved into the
-     * ceiling while the board is nearly empty, and a board with three birds does not gain a whole
-     * row at once.
+     * Books the rows a sparse board is missing. The original lifts the pile from underneath, one or
+     * two rows at a time; the count only decides <em>whether</em> to refill, never that birds
+     * should trickle in one by one. Rows that would not fit under the tallest column are dropped,
+     * so a tall stack is never shoved into the ceiling by a top-up.
      */
-    private void addFallingBird() {
-        int bestHeight = rows;
-        int best = -1;
-        int ties = 0;
-        for (int x = 0; x < columns; x++) {
-            int h = colHeight(x);
-            if (h >= rows - 1) continue;
-            if (h < bestHeight) {
-                bestHeight = h;
-                best = x;
-                ties = 1;
-            } else if (h == bestHeight) {
-                ties++;
-                if (rnd.nextInt(ties) == 0) best = x;
-            }
-        }
-        if (best < 0) return;
-        int landing = rows - 1 - bestHeight;
-        Bird bird = newBird(rnd.nextInt(COLORS), best, landing);
-        bird.y = Math.max(cellCy(0), cellCy(landing) - cellH * 2.2f);
-        bird.vy = 0f;
-        grid[best][landing] = bird;
-        idleTime = 0;
-        hintMove = null;
-        hintTimer = 0;
-        if (hasMatch()) beginMatchGrace();
+    private void armRefill() {
+        int headroom = rows - 1 - maxH();
+        if (headroom <= 0) return;
+        refillTimer = REFILL_STEP;
+        refillRows = Math.min(1 + rnd.nextInt(2), headroom);
     }
 
     private boolean hasTile(int min, int max) {
@@ -1499,7 +1515,7 @@ public class PandoraScene extends Scene {
         Audio.sfx("Bird_add.ogg");
         idleTime = 0;
         hintMove = null;
-        if (hasMatch()) beginMatchGrace();
+        if (hasMatch()) autoResolve();
         preparePreviewRow();
     }
 
@@ -1759,6 +1775,7 @@ public class PandoraScene extends Scene {
             hintTimer = 0;
             selX = gx;
             selY = gy;
+            held = picked;
             dragX = x;
             dragY = y;
             dragging = false;
@@ -1781,9 +1798,11 @@ public class PandoraScene extends Scene {
                     pendingSrc = selX;
                     pendingTgt = tgt;
                     pendingBird = grid[selX][selY];
+                    throwFromX = dragX;
+                    throwFromY = dragY;
                     return null;
                 }
-                applyThrow(selX, selY, tgt);
+                applyThrow(selX, selY, tgt, dragX, dragY);
             }
             cancelSelection();
         }
@@ -1813,7 +1832,7 @@ public class PandoraScene extends Scene {
         return colHeight(tgt) < rows;
     }
 
-    private void applyThrow(int src, int srcY, int tgt) {
+    private void applyThrow(int src, int srcY, int tgt, float fromX, float fromY) {
         if (!valid(src, srcY) || !valid(tgt, 0) || tgt == src) return;
         Bird bird = grid[src][srcY];
         if (bird == null || bird.dying) return;
@@ -1825,6 +1844,10 @@ public class PandoraScene extends Scene {
         grid[tgt][landing] = bird;
         bird.gx = tgt;
         bird.gy = landing;
+        // Start the flight where the finger let go, not back at the bird's old cell.
+        bird.x = fromX;
+        bird.y = fromY;
+        bird.vx = 0f;
         bird.vy = -80f;
         Audio.sfx("Bird_add.ogg");
         StringBuilder dump = new StringBuilder();
@@ -1849,11 +1872,12 @@ public class PandoraScene extends Scene {
         if (y < 0) return;
         Bird bird = grid[src][y];
         if (bird == null || bird.dying) return;
-        applyThrow(src, y, tgt);
+        applyThrow(src, y, tgt, throwFromX, throwFromY);
     }
 
     private void cancelSelection() {
         selX = selY = hoverX = hoverY = -1;
+        held = null;
         dragging = false;
     }
 

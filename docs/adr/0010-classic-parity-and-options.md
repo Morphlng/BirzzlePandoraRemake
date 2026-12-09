@@ -50,10 +50,17 @@ toggles and a home button. Login and in-app purchases are intentionally out of s
   full seven-bird row from the **top** (`PrepareUpperLine`/`DropUpperLine`).
 - The top row is therefore shown, not teleported: from level 2 on, a preview row bobs above the
   board under the fence, and a new row is dropped from there on the level's interval.
-- An emptied board is topped up **by count, never by whole rows**: while fewer than 12 birds are
-  left, one bird falls in every 0.18 s, always into the shallowest column that still has a row of
-  headroom. A row-at-a-time refill used to overshoot (11 birds became 18) and to shove an already
-  tall column into the ceiling while the rest of the board was empty.
+- A throw leaves the finger where it let go: the bird's sprite is re-seated at the release point
+  before it springs into the target cell, instead of snapping back to the cell it came from.
+- The bird in hand is independent of the board. It is not drawn in its cell, and a group popping
+  underneath does not cancel the hold; only a clear that actually removes that bird ends it.
+- Matches the **board** makes on its own — a rising row, the upper row, a refill — pop immediately.
+  The 0.85 s hesitation belongs to the player's own throw, where it is the window for growing a 3
+  into a 4/5. This is what makes refills feel like a chain of explosions rather than a pause.
+- An emptied board is topped up the way the original does it: **rows rise from under the floor
+  and lift the pile**, one or two at a time, never as single birds dropped in from above. The
+  bird count only decides *whether* to refill (under 12 left); the rows that would not fit under
+  the tallest column are skipped, so a top-up never shoves a tall stack into the ceiling.
 - A formed group does not pop instantly. `CBird::GetExplodeCount` returns **0.85 s** (0.7 s on
   the fast path); the birds vibrate and that timer restarts whenever a new same-color bird joins
   the   group. This is the window that lets a 3 grow into a 4/5 before execution. The port uses the
