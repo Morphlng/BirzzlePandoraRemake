@@ -130,7 +130,7 @@ docs/screenshots/              images used by this README
 The board is a `Bird[][]` of objects. Every bird keeps a **logical
 cell** (`gx, gy`) and an **independent visual position** (`x, y`). Each frame the visual position is
 pulled toward its cell with a spring (K=720, D=26, 1/120 s sub-steps, 880 px/s cap), so falling,
-rising, swapping and rejected-swap bounce-back all reuse one animation path and never teleport.
+rising, throwing and returning an invalid throw share the same motion model.
 
 Clearing is a small state machine: `PH_CLEAR` (0.15 s scale-up + additive white flash) → compact
 columns → `PH_FALL` (advances once settled, from 0.20 s to 0.36 s) → check for the next chain.
@@ -148,8 +148,11 @@ the `delete-comment` skill. That is a cadence, not a rule (ADR 0001). Open refac
 
 ## Roadmap
 
-1. **Playability** uses one orthogonal swap rule for input, hints and recovery. Suspending the app
-   or recreating GL resources preserves the current scene. CI runs board checks, lint and debug builds.
+1. **Classic** lets you lift a bird beside a gap and throw it onto a different stack. Add to a
+   shaking group before it pops to make a power bird. On a new game before your first
+   Classic ranking, follow the star from the glowing bird. The star marks your destination
+   while you hold the bird. Pause for help or save and quit.
+   Opening Classic again resumes the saved board at the pause screen.
 2. **Pandora** advances a level after every six-slot collection. Each collected tile awards one
    coin, and each completed set awards five more. The result saves before replaying.
 3. **Modes and special tiles** include Frost Waves (clear three waves of ice in 90 seconds) and
@@ -163,11 +166,11 @@ the `delete-comment` skill. That is a cadence, not a rule (ADR 0001). Open refac
 
 ## Known differences from the original
 
-- Row rising is **time-based with density scaling**. Measured against the original, the board does
-  not rise at all when idle, so this is a deliberate design choice to give Classic a readable
-  failure condition. It is tuned, not identical.
-- A dead board first gets a new row pushed in; only if that fails twice does it reshuffle (with an
-  animation). The original did not appear to reshuffle at all.
+- Classic starts with four colors on four rows. Groups advance the level, sparse boards refill
+  from below and timed preview rows start at level two. Bright birds show the next drop
+  for the current board. Dim birds will skip that drop. A full column remains playable.
+  Five or fewer free cells start a four-second rescue period. See [ADR 0011](docs/adr/0011-classic-play.md)
+  for the current tuning and its limitations.
 - The new challenges, collection progression, power effects and profile screens use original designs.
 
 ## Contributing

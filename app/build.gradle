@@ -73,17 +73,35 @@ tasks.named('preBuild') {
 
 def ruleDir = 'src/main/java/com/birzzle/remake'
 def compileRuleChecks = tasks.register('compileRuleChecks', JavaCompile) {
-    source files(['BoardRules', 'CollectionProgress', 'DeadlockRecovery', 'GameMode', 'ModeObjective', 'Profile', 'RunResult']
+    source files(['BoardRules', 'ClassicRules', 'ClassicSave', 'CollectionProgress', 'DeadlockRecovery', 'GameMode', 'ModeObjective', 'Profile', 'RunResult']
             .collect { "${ruleDir}/${it}.java" })
     source 'src/test/java/com/birzzle/remake/BoardRegression.java'
     classpath = files()
     destinationDirectory = layout.buildDirectory.dir('classes/boardRegression')
     options.release = 17
 }
+// Run the real scene on the JVM with SDK types, without an emulator or texture loading.
+def sdkTypes = androidComponents.sdkComponents.bootClasspath
+def compileClassicChecks = tasks.register('compileClassicChecks', JavaCompile) {
+    source fileTree('src/main/java') {
+        exclude '**/MainActivity.java', '**/GameView.java', '**/GameRenderer.java'
+    }
+    source 'src/test/java/com/birzzle/remake/ClassicSceneRegression.java'
+    classpath = files(sdkTypes)
+    destinationDirectory = layout.buildDirectory.dir('classes/classicRegression')
+    options.release = 17
+}
+def checkClassicScene = tasks.register('checkClassicScene', JavaExec) {
+    group = 'verification'
+    description = 'Exercise Classic input, timing, saves and settlement without a GL surface.'
+    dependsOn compileClassicChecks
+    classpath = files(compileClassicChecks.flatMap { it.destinationDirectory }, sdkTypes)
+    mainClass = 'com.birzzle.remake.ClassicSceneRegression'
+}
 tasks.register('checkBoardRules', JavaExec) {
     group = 'verification'
     description = 'Run deterministic game-rule and settlement regressions on the JVM.'
-    dependsOn compileRuleChecks
+    dependsOn compileRuleChecks, checkClassicScene
     classpath = files(compileRuleChecks.flatMap { it.destinationDirectory })
     mainClass = 'com.birzzle.remake.BoardRegression'
 }

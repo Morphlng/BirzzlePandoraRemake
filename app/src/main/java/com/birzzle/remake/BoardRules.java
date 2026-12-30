@@ -3,6 +3,7 @@ package com.birzzle.remake;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Queue;
 import java.util.Random;
 import java.util.function.IntBinaryOperator;
 
@@ -20,12 +21,14 @@ final class BoardRules {
     enum Power {
         EMBER, SWEEP, PRISM, VORTEX;
 
+        private static final Power[] KINDS = values();
+
         static int tileFor(int color, int groupSize) {
-            return POWER + COLORS * Math.min(groupSize - 4, values().length - 1) + color;
+            return POWER + COLORS * Math.min(groupSize - 4, KINDS.length - 1) + color;
         }
 
         static Power of(int tile) {
-            return values()[(tile - POWER) / COLORS];
+            return KINDS[(tile - POWER) / COLORS];
         }
     }
 
@@ -140,15 +143,22 @@ final class BoardRules {
     }
 
     static List<List<Cell>> matches(int[][] tiles) {
-        boolean[][] seen = new boolean[tiles.length][tiles[0].length];
+        int rows = tiles[0].length;
+        boolean[] seen = new boolean[tiles.length * rows];
+        int[] positions = new int[seen.length];
         List<List<Cell>> matches = new ArrayList<>();
         for (int x = 0; x < tiles.length; x++) {
-            for (int y = 0; y < tiles[0].length; y++) {
+            for (int y = 0; y < rows; y++) {
                 int color = colorOf(tiles[x][y]);
-                if (seen[x][y] || color < 0) continue;
-                List<Cell> group = new ArrayList<>();
-                collect(tiles, x, y, color, seen, group);
-                if (group.size() >= 3) matches.add(group);
+                if (seen[x * rows + y] || color < 0) continue;
+                int count = collect(tiles, x, y, color, seen, positions, 0);
+                if (count < 3) continue;
+                // Materialize only scoring groups, preserving visit order for power placement.
+                List<Cell> group = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    group.add(new Cell(positions[i] / rows, positions[i] % rows));
+                }
+                matches.add(group);
             }
         }
         return matches;
@@ -157,19 +167,22 @@ final class BoardRules {
     private static boolean groupAt(int[][] tiles, Cell cell) {
         int color = colorOf(tiles[cell.x][cell.y]);
         if (color < 0) return false;
-        List<Cell> group = new ArrayList<>(3);
-        collect(tiles, cell.x, cell.y, color, new boolean[tiles.length][tiles[0].length], group);
-        return group.size() >= 3;
+        boolean[] seen = new boolean[tiles.length * tiles[0].length];
+        return collect(tiles, cell.x, cell.y, color, seen, null, 0) >= 3;
     }
 
-    private static void collect(int[][] tiles, int x, int y, int color, boolean[][] seen, List<Cell> group) {
-        if (!inside(tiles, x, y) || seen[x][y] || colorOf(tiles[x][y]) != color) return;
-        seen[x][y] = true;
-        group.add(new Cell(x, y));
-        collect(tiles, x + 1, y, color, seen, group);
-        collect(tiles, x - 1, y, color, seen, group);
-        collect(tiles, x, y + 1, color, seen, group);
-        collect(tiles, x, y - 1, color, seen, group);
+    private static int collect(int[][] tiles, int x, int y, int color, boolean[] seen,
+                               int[] positions, int count) {
+        if (positions == null && count >= 3) return count;
+        if (!inside(tiles, x, y)) return count;
+        int index = x * tiles[0].length + y;
+        if (seen[index] || colorOf(tiles[x][y]) != color) return count;
+        seen[index] = true;
+        if (positions != null) positions[count] = index;
+        count = collect(tiles, x + 1, y, color, seen, positions, count + 1);
+        count = collect(tiles, x - 1, y, color, seen, positions, count);
+        count = collect(tiles, x, y + 1, color, seen, positions, count);
+        return collect(tiles, x, y - 1, color, seen, positions, count);
     }
 
     static int[][] opening(int rows, int letter, Random random) {
@@ -224,24 +237,26 @@ final class BoardRules {
         return tile >= 0 && tile < COLORS;
     }
 
-    static boolean[][] blast(int[][] tiles, Cell origin) {
-        int value = tiles[origin.x][origin.y];
-        Power power = Power.of(value);
-        boolean[][] clear = new boolean[tiles.length][tiles[0].length];
+    // A marked power is already queued or fired. Overlapping blasts need only one mark.
+    static Power blast(int[][] tiles, Cell origin, boolean[][] clear, Queue<Cell> trigger) {
+        Power power = Power.of(tiles[origin.x][origin.y]);
+        clear[origin.x][origin.y] = true;
         for (int x = 0; x < tiles.length; x++) {
             for (int y = 0; y < tiles[0].length; y++) {
-                if (tiles[x][y] == EMPTY) continue;
+                if (clear[x][y] || tiles[x][y] == EMPTY) continue;
                 int dx = Math.abs(x - origin.x), dy = Math.abs(y - origin.y);
-                clear[x][y] = switch (power) {
+                boolean hit = switch (power) {
                     case EMBER -> dx <= 1 && dy <= 1;
                     case SWEEP -> x == origin.x && y >= origin.y
-                            || Math.abs(x - origin.x) <= 1 && y >= tiles[0].length - 2;
+                            || dx <= 1 && y >= tiles[0].length - 2;
                     case PRISM -> x == origin.x || y == origin.y;
                     case VORTEX -> dx + dy <= 6;
                 };
+                if (!hit) continue;
+                clear[x][y] = true;
+                if (tiles[x][y] >= POWER) trigger.add(new Cell(x, y));
             }
         }
-        clear[origin.x][origin.y] = true;
-        return clear;
+        return power;
     }
 }

@@ -1,5 +1,6 @@
 package com.birzzle.remake;
 
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Random;
 
@@ -13,6 +14,9 @@ final class BoardRegression {
         deadlockScheduling();
         powerTargets();
         stackingPicks();
+        classicPlay();
+        classicRescue();
+        classicSave();
         collectionAndSettlement();
         objectives();
         System.out.println("Board, objectives, collection and settlement checks passed.");
@@ -40,6 +44,149 @@ final class BoardRegression {
         check(!BoardRules.canPick(wall, 0, 0), "the frame and the sky above row 0 are walls");
         check(!BoardRules.canPick(wall, 0, 4), "so is the floor: edge birds get no free pass");
         check(BoardRules.canPick(wall, 1, 2), "a bird beside an empty column is liftable");
+    }
+
+    private static void classicPlay() {
+        check(ClassicRules.colors(1) == 4 && ClassicRules.colors(2) == 4
+                && ClassicRules.colors(3) == 5 && ClassicRules.colors(20) == 8, "level palettes");
+        check(ClassicRules.goal(1) == 14 && ClassicRules.dropInterval(1) == 0
+                && ClassicRules.dropInterval(2) == 12 && ClassicRules.dropInterval(12) == 4,
+                "untimed opening and bounded late pressure");
+        for (int level = 3; level <= 20; level++) {
+            float acceleration = ClassicRules.dropInterval(level - 1) - ClassicRules.dropInterval(level);
+            check(acceleration >= 0 && ClassicRules.goal(level) >= ClassicRules.goal(level - 1),
+                    "progressive difficulty");
+            if (ClassicRules.colors(level) > ClassicRules.colors(level - 1)) {
+                check(acceleration <= 0.5f, "moderate acceleration on new colors");
+            }
+        }
+        check(ClassicRules.points(3) == 200 && ClassicRules.points(5) > 2 * ClassicRules.points(3),
+                "reward growing a group");
+        check(!ClassicRules.warning(54) && !ClassicRules.critical(6) && ClassicRules.critical(5),
+                "room is measured across columns");
+        int[][] fallback = ClassicRules.opening(new Random(0) {
+            @Override public int nextInt(int bound) { return 0; }
+        });
+        check(!ClassicRules.hasMatch(fallback), "bounded fallback rejects an all-one-color opening");
+        playHint(fallback, ClassicRules.hint(fallback, false));
+        check(ClassicRules.hasMatch(fallback), "forced fallback still offers a scoring throw");
+        for (int seed = 0; seed < 1000; seed++) {
+            Random random = new Random(seed);
+            int[][] board = ClassicRules.opening(random);
+            int palette = 0;
+            for (int[] column : board) {
+                check(column.length == 9 && column[4] == -1 && column[5] >= 0, "four rows at start");
+                for (int tile : column) if (tile >= 0) palette |= 1 << tile;
+            }
+            check(Integer.bitCount(palette) <= 4, "opening palette");
+            boolean match = ClassicRules.hasMatch(board);
+            check(match == !BoardRules.matches(board).isEmpty(), "quick group check agrees with resolver");
+            if (!match) {
+                var hint = ClassicRules.hint(board, false);
+                check(hint != null, "opening offers a real throw");
+                playHint(board, hint);
+                check(!BoardRules.matches(board).isEmpty(), "first throw pops");
+            }
+            for (int[] column : board) {
+                java.util.Arrays.fill(column, BoardRules.EMPTY);
+                int height = random.nextInt(10);
+                for (int i = 0; i < height; i++) column[8 - i] = ClassicRules.nextColor(random, 10);
+            }
+            board[0][8] = BoardRules.Power.tileFor(seed % 8, 4 + seed % 4);
+            check(ClassicRules.hasMatch(board) == !BoardRules.matches(board).isEmpty(), "uneven board");
+            if (ClassicRules.hasMatch(board)) continue;
+            int[][] before = BoardRules.read(7, 9, (x, y) -> board[x][y]);
+            var move = ClassicRules.hint(board, true);
+            check(java.util.Arrays.deepEquals(before, board), "search must not mutate a live column");
+            if (move == null) continue;
+            playHint(board, move);
+            if (!ClassicRules.hasMatch(board)) playHint(board, ClassicRules.hint(board, false));
+            check(!BoardRules.matches(board).isEmpty(), "setup throw leads to match");
+        }
+        int[][] tall = BoardRules.read(7, 9, (x, y) -> x == 0 ? y % 8 : BoardRules.EMPTY);
+        check(ClassicRules.landing(tall, 0) < 0 && ClassicRules.canLift(tall, 0, 4),
+                "full column rejects landings but has liftable side");
+        check(ClassicRules.hint(tall, true) == null, "no fake hint on isolated colors");
+        for (int i = 0; i < 8; i++) {
+            int value = ClassicRules.quietColor(i, i, BoardRules.Power.tileFor((i + 1) % 8, 4), 1);
+            check(value != i && value != (i + 1) % 8, "refill can settle even next to a power");
+        }
+    }
+
+    private static void playHint(int[][] board, BoardRules.Move move) {
+        check(move != null, "missing move");
+        int x = move.from().x(), y = move.from().y(), target = move.to().x();
+        check(x != target && ClassicRules.canLift(board, x, y)
+                && move.to().y() == ClassicRules.landing(board, target), "legal lift and landing");
+        board[target][move.to().y()] = board[x][y];
+        for (int i = y; i > 0; i--) board[x][i] = board[x][i - 1];
+        board[x][0] = BoardRules.EMPTY;
+    }
+
+    private static void classicRescue() {
+        check(2 * ClassicRules.hintDelay(3) < ClassicRules.RESCUE_SECONDS,
+                "time for both hint steps before timeout");
+        int trimmed = 0, critical = 0;
+        for (int seed = 0; seed < 500; seed++) {
+            Random rng = new Random(seed);
+            int[][] board = BoardRules.read(7, 9, (x, y) -> (x + 2 * y) % 8);
+            int[] preview = new int[7];
+            int empty = 6 + seed % 7;
+            for (int i = 0; i < empty; i++) {
+                int x = rng.nextInt(7);
+                while (ClassicRules.landing(board, x) == 8) x = (x + 1) % 7;
+                board[x][ClassicRules.landing(board, x) + 1] = BoardRules.EMPTY;
+            }
+            for (int x = 0; x < 7; x++) preview[x] = rng.nextInt(8);
+            int[][] before = BoardRules.read(7, 9, (x, y) -> board[x][y]);
+            int mask = ClassicRules.previewMask(board, preview, empty);
+            check(java.util.Arrays.deepEquals(before, board), "preview probe restores every column");
+            int available = 0;
+            for (int x = 0; x < 7; x++) {
+                int y = ClassicRules.landing(board, x);
+                if (y >= 0) available++;
+                if ((mask & (1 << x)) == 0) continue;
+                check(y >= 0, "preview skips full columns");
+                board[x][y] = preview[x];
+            }
+            int free = empty - Integer.bitCount(mask);
+            check(free >= 3, "preview preserves maneuvering room");
+            if (Integer.bitCount(mask) < Math.min(available, empty - 3)) trimmed++;
+            if (!ClassicRules.critical(free)) continue;
+            critical++;
+            check(ClassicRules.hasMatch(board) || ClassicRules.hint(board, true) != null,
+                    "rescue starts with an automatic clear or a two-throw escape");
+        }
+        check(trimmed > 0 && critical > 0, "exercise both trimmed and critical drops");
+    }
+
+    private static void classicSave() {
+        int[][] board = ClassicRules.opening(new Random(14));
+        board[3][7] = BoardRules.Power.tileFor(7, 7);
+        ClassicSave save = new ClassicSave(board, new int[]{1, 2, 3, 4, 5, 2, 3},
+                3, 19, 14700, 78, 5, 3, 123.25, 1.4f, 2, 0, 1, 0, true, 0, 0, java.util.List.of(new ClassicSave.Throw(1, 5, 3)), 0x12345678abcdef12L, true);
+        String data = save.encode();
+        ClassicSave restored = ClassicSave.decode(data);
+        check(restored != null && restored.encode().equals(data)
+                && java.util.Arrays.deepEquals(restored.board(), board), "save retains powers, queue and timers");
+        byte[] bytes = java.util.Base64.getDecoder().decode(data);
+        byte[] v2 = new byte[bytes.length - 1];
+        int countOffset = bytes.length - Long.BYTES - 1 - 3 - 1;
+        System.arraycopy(bytes, 0, v2, 0, countOffset);
+        System.arraycopy(bytes, countOffset + 1, v2, countOffset, v2.length - countOffset);
+        v2[0] = 2;
+        check(ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(v2)).encode().equals(data),
+                "v2 saves still resume");
+        byte[] legacy = java.util.Arrays.copyOf(v2, v2.length - Long.BYTES - 1);
+        legacy[0] = 1;
+        ClassicSave old = ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(legacy));
+        check(old != null && old.playedClear() && old.score() == save.score()
+                && java.util.Arrays.deepEquals(old.board(), board), "v1 saves still resume");
+        bytes[0] = 4;
+        check(ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(bytes)) == null,
+                "unknown save layout is rejected");
+        check(ClassicSave.decode(null) == null && ClassicSave.decode("!") == null
+                && ClassicSave.decode(data.substring(0, 80)) == null, "reject corrupt saves");
     }
 
     private static void deadlockScheduling() {
@@ -83,9 +230,10 @@ final class BoardRegression {
 
     private static void openingsAndHints() {
         for (GameMode mode : GameMode.values()) {
+            if (mode == GameMode.CLASSIC) continue;
             for (int seed = 0; seed < 100; seed++) {
                 int letter = mode == GameMode.PANDORA ? BoardRules.LETTER + seed % 6 : BoardRules.EMPTY;
-                int columns = mode == GameMode.CLASSIC ? 7 : BoardRules.COLUMNS;
+                int columns = BoardRules.COLUMNS;
                 int[][] tiles = BoardRules.opening(columns, mode.rows, letter, new Random(seed));
                 check(BoardRules.matches(tiles).isEmpty(), "opening has an existing match");
                 var hint = BoardRules.findMove(tiles);
@@ -131,15 +279,32 @@ final class BoardRegression {
         for (int i = 0; i < sizes.length; i++) {
             tiles[ORIGIN.x()][ORIGIN.y()] = BoardRules.Power.tileFor(4, 4 + i);
             check(BoardRules.canSwap(tiles, ORIGIN, new BoardRules.Cell(2, 3)), "power birds are draggable");
-            boolean[][] blast = BoardRules.blast(tiles, ORIGIN);
+            boolean[][] blast = new boolean[6][6];
+            BoardRules.blast(tiles, ORIGIN, blast, new ArrayDeque<>());
             int hits = 0;
             for (boolean[] column : blast) for (boolean hit : column) if (hit) hits++;
             check(blast[ORIGIN.x()][ORIGIN.y()], "power always consumes its own tile");
             check(hits == sizes[i], "distinct power footprint " + i + ": " + hits);
         }
         tiles[0][0] = BoardRules.Power.tileFor(0, 4);
-        boolean[][] corner = BoardRules.blast(tiles, new BoardRules.Cell(0, 0));
+        boolean[][] corner = new boolean[6][6];
+        BoardRules.blast(tiles, new BoardRules.Cell(0, 0), corner, new ArrayDeque<>());
         check(corner[0][0] && corner[1][1] && !corner[2][0], "corner blast clips to board");
+
+        int[][] powers = BoardRules.read(7, 9, (x, y) -> BoardRules.Power.tileFor((x + 2 * y) % 6, 7));
+        boolean[][] marked = new boolean[7][9];
+        var queue = new ArrayDeque<BoardRules.Cell>();
+        for (int y = 2; y <= 4; y++) {
+            powers[0][y] = BoardRules.Power.tileFor(7, 4);
+            marked[0][y] = true;
+            queue.add(new BoardRules.Cell(0, y));
+        }
+        int fired = 0;
+        while (!queue.isEmpty()) {
+            check(++fired <= 63, "overlapping blasts cannot retrigger");
+            BoardRules.blast(powers, queue.removeFirst(), marked, queue);
+        }
+        check(fired == 63, "propagate every connected power once");
     }
 
     private static void collectionAndSettlement() {

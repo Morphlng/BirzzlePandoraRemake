@@ -25,6 +25,10 @@ public abstract class Scene {
         return null;
     }
 
+    void suspend() {}
+
+    boolean samplesDrag() { return false; }
+
     Scene onBack() {
         return null;
     }

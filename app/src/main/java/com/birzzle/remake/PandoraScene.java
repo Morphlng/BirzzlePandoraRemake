@@ -1,11 +1,9 @@
 package com.birzzle.remake;
 
-import android.util.Log;
 import android.view.MotionEvent;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -42,13 +40,9 @@ public class PandoraScene extends Scene {
     private static final float MAX_FALL_SPEED = 880f;
 
     private static final float CLEAR_DUR = 0.15f;
+    private static final float DRAG_LIFT = 10f;
+    private static final float BIRTH_FLAME_DURATION = 0.35f;
     private static final float FALL_DUR = 0.20f;
-    private static final float SWAP_DUR = 0.14f;
-    private static final float SWAP_BACK_DUR = 0.16f;
-
-    private static final int[] LEVEL_NEED = {50, 60, 60, 50, 80, 80, 80, 90, 90};
-    private static final float[] LEVEL_DROP = {1000f, 10f, 6f, 7f, 5.5f, 4.5f, 3.5f, 5f, 4f};
-
     private static final int PH_IDLE = 0;
     private static final int PH_CLEAR = 1;
     private static final int PH_FALL = 2;
@@ -82,10 +76,8 @@ public class PandoraScene extends Scene {
     private Region pausePanel, classicGameOver, timeUp;
     private Region pauseSoundOn, pauseSoundOff;
     private Region levelLabel, gaugeBar, gaugeHead, gaugeAlert, grass, glowCloud, star, alertGrad;
-    private final Region topStrip = new Region();
     private final Region gaugePart = new Region();
     private final Region gaugeFillPart = new Region();
-    private Region[] menuLevelFont = new Region[10];
     private Region[] menuScoreFont = new Region[10];
     private Region[] birds = new Region[COLORS];
     private Region[] letterTiles = new Region[6];
@@ -102,6 +94,8 @@ public class PandoraScene extends Scene {
 
     private final Bird[][] grid;
     private final Random rnd;
+    private final Random rowRandom = new Random(0);
+    private long nextRowSeed;
     private final Random visualRandom = new Random();
 
     private static class Bird {
@@ -111,6 +105,11 @@ public class PandoraScene extends Scene {
         float vx, vy;
         float seed;
         boolean dying;
+        int matchGeneration;
+        Bird mergeTarget;
+        float birthFlame;
+        float impact;
+        int targetColumn = -1, targetRow;
         float dieT;
         float pop;
         float flash;
@@ -131,10 +130,11 @@ public class PandoraScene extends Scene {
     private record PowerSpawn(BoardRules.Cell cell, int tile) {}
     private final ArrayList<PowerSpawn> pendingPowers = new ArrayList<>();
 
-    private int swapPhase;
-    private float swapT;
-    private boolean swMatch;
-    private int swX1, swY1, swX2, swY2;
+    // Keep source identities in the logical board until natural cascades finish.
+    private final ArrayList<Bird> queuedThrows = new ArrayList<>();
+    private final int[] freeRow = new int[ClassicRules.WIDTH];
+    private boolean waitingForCascade;
+
     private int pendingSrc = -1, pendingTgt = -1;
     private Bird pendingBird;
     private float throwFromX, throwFromY;
@@ -146,24 +146,41 @@ public class PandoraScene extends Scene {
     private boolean matchPending;
     private float matchGrace;
     private float matchPendingTotal;
-    private boolean[][] pendingMatch;
+    private int matchGeneration;
     private int classicLevel;
     private int levelCleared;
     private float dropTimer;
     private float refillTimer;
-    private int refillRows;
+    private int consecutiveRefills;
     private boolean previewReady;
     private int[] previewColors;
+    private int incomingMask;
     private static final float PREVIEW_Y = 130f;
-    /**
-     * A sparse Classic board is topped up the way the original does it: whole rows come up from
-     * under the floor and lift the pile, one or two at a time, never single birds dropped in.
-     */
-    private static final int REFILL_MIN = 12;
-    private static final float REFILL_STEP = 0.26f;
+    private static final float REFILL_STEP = 0.24f;
+    private int space;
+    private int[][] scratch;
+    private float bannerTime;
+    private String banner;
+    private boolean showHelp;
+    private boolean confirmingRestart;
+    private boolean restartRequested;
+    private boolean pauseAfterRestart;
+    private boolean confirmingDiscard;
+    private CompletableFuture<Boolean> checkpoint;
+    private CompletableFuture<Boolean> soundChange;
+    private boolean newBest;
+    private float downX, downY;
+    private int lastScore = -1;
+    private String scoreText;
+    private String levelText;
+    private boolean playedClear;
+    private String comboTextNumber = "";
+    private int lastCombo = -1;
     private boolean dangerPending;
     private float dangerTimer;
-    private boolean topAlertPlayed;
+    private int lastRescueSecond = -1;
+    private int lastRescueSpace;
+    private String rescueText;
     private int score;
     private int popBirds;
     private int maxCombo;
@@ -189,6 +206,8 @@ public class PandoraScene extends Scene {
     private float idleTime;
     private BoardRules.Move hintMove;
     private float hintTimer;
+    private boolean learningClassic;
+    private float blockedTipTime;
     private int hoverX = -1, hoverY = -1;
 
     private DeadlockRecovery recovery;
@@ -199,7 +218,9 @@ public class PandoraScene extends Scene {
 
     private float shakeT;
     private final ArrayList<Popup> mPopups = new ArrayList<>();
-    private final ArrayList<Particle> mParticles = new ArrayList<>();
+    private static final int MAX_PARTICLES = 256;
+    private final ArrayList<Particle> mParticles = new ArrayList<>(MAX_PARTICLES);
+    private final ArrayDeque<Particle> spareParticles = new ArrayDeque<>(MAX_PARTICLES);
     private final ArrayList<SpecialFx> mSpecials = new ArrayList<>();
     private final ArrayList<BeamFx> mBeams = new ArrayList<>();
 
@@ -221,7 +242,7 @@ public class PandoraScene extends Scene {
         float cr, cg, cb;
         boolean additive;
 
-        Particle(Region img, float x, float y, float vx, float vy, float life,
+        void set(Region img, float x, float y, float vx, float vy, float life,
                  float s0, float s1, float cr, float cg, float cb, boolean additive) {
             this.img = img;
             this.x = x;
@@ -262,12 +283,12 @@ public class PandoraScene extends Scene {
 
     private static class Popup {
         float x, y, t, life;
-        int value;
+        final String text;
 
         Popup(float x, float y, int value) {
             this.x = x;
             this.y = y;
-            this.value = value;
+            this.text = Integer.toString(value);
             this.t = 0f;
             this.life = 1.05f;
         }
@@ -283,11 +304,11 @@ public class PandoraScene extends Scene {
         this.classic = mode == GameMode.CLASSIC;
         this.challenge = mode == GameMode.FROST || mode == GameMode.CANOPY;
         this.rows = mode.rows;
-        this.columns = classic ? 7 : BoardRules.COLUMNS;
+        this.columns = classic ? ClassicRules.WIDTH : BoardRules.COLUMNS;
         this.cellW = classic ? 74.5f : CELL;
         this.cellH = classic ? 74.5f : CELL;
         this.gridLeft = classic ? 61f : GRID_LEFT;
-        this.birdScale = classic ? 0.74f : BIRD_BASE;
+        this.birdScale = classic ? 0.845f : BIRD_BASE;
         this.gridBottom = classic ? 912f : 800f;
         this.grid = new Bird[columns][rows];
     }
@@ -296,6 +317,10 @@ public class PandoraScene extends Scene {
     void enter(Assets assets, GameStore store) {
         super.enter(assets, store);
         reset();
+        if (classic) {
+            ClassicSave saved = store.savedClassic();
+            if (saved != null) restoreClassic(saved);
+        }
     }
 
     @Override
@@ -318,7 +343,6 @@ public class PandoraScene extends Scene {
             classicGameOver = assets.get(PLIST_GAMEOVER, "stage_gameover_bg@2x.png");
             boardX = 34f; boardY = 90f; boardW = 572f; boardH = 822f;
             for (int i = 0; i < 10; i++) {
-                menuLevelFont[i] = assets.get(PLIST_SCORE, "stage_menubar_level_" + i + "@2x.png");
                 menuScoreFont[i] = assets.get(PLIST_SCORE, "stage_menubar_score_" + i + "@2x.png");
             }
         } else {
@@ -339,7 +363,6 @@ public class PandoraScene extends Scene {
             scoreFont[i] = assets.get(PLIST_NUMBERS, "pandora_score_c_a" + i + "@2x.png");
             comboFont[i] = assets.get(PLIST_NUMBERS, "pandora_combo_" + i + "@2x.png");
             menuScoreFont[i] = assets.get(PLIST_SCORE, "stage_menubar_score_" + i + "@2x.png");
-            menuLevelFont[i] = assets.get(PLIST_SCORE, "stage_menubar_level_" + i + "@2x.png");
         }
         for (int i = 0; i < comboText.length; i++) {
             comboText[i] = assets.get(PLIST_COMBO, "pandora_combo_combo_" + (i + 1) + "@2x.png");
@@ -385,11 +408,24 @@ public class PandoraScene extends Scene {
         }
         riseTimer = 0f;
         classicLevel = 1;
+        levelText = "1";
+        playedClear = false;
         levelCleared = 0;
         dropTimer = 0f;
         refillTimer = 0f;
-        refillRows = 0;
+        consecutiveRefills = 0;
+        space = columns * (rows - 4);
+        scratch = new int[columns][rows];
+        bannerTime = 0;
+        newBest = false;
+        showHelp = false;
+        confirmingRestart = false;
+        restartRequested = false;
+        pauseAfterRestart = false;
+        confirmingDiscard = false;
+        checkpoint = null;
         previewReady = false;
+        incomingMask = -1;
         previewColors = new int[columns];
         score = 0;
         popBirds = 0;
@@ -406,7 +442,6 @@ public class PandoraScene extends Scene {
         shakeT = 0f;
         dangerPending = false;
         dangerTimer = 0f;
-        topAlertPlayed = false;
         comboShow = 0f;
         startBanner = 1.6f;
         state = PLAY;
@@ -424,15 +459,17 @@ public class PandoraScene extends Scene {
         matchPending = false;
         matchGrace = 0f;
         matchPendingTotal = 0f;
-        pendingMatch = new boolean[columns][rows];
+        matchGeneration = 0;
         chain = 0;
-        swapPhase = 0;
-        swapT = 0f;
         pendingSrc = pendingTgt = -1;
         pendingBird = null;
+        queuedThrows.clear();
+        waitingForCascade = false;
         held = null;
         comboDeadline = 0f;
         idleTime = 0f;
+        learningClassic = classic && store.current().scores(mode).isEmpty();
+        blockedTipTime = 0;
         hintMove = null;
         hintTimer = 0f;
         hoverX = -1;
@@ -447,11 +484,18 @@ public class PandoraScene extends Scene {
                 : challenge ? "Sounds/BGM/Main_bgm.mp3" : "Sounds/BGM/pandora_bgm.mp3");
         int letter = mode == GameMode.PANDORA
                 ? LETTER_BASE + collection.nextMissing(rnd) : BoardRules.EMPTY;
-        int[][] opening = BoardRules.opening(columns, rows, letter, rnd);
+        int[][] opening = classic ? ClassicRules.opening(rnd) : BoardRules.opening(columns, rows, letter, rnd);
         for (int x = 0; x < columns; x++) {
             for (int y = 0; y < rows; y++) {
-                if (opening[x][y] != BoardRules.EMPTY) grid[x][y] = newBird(opening[x][y], x, y);
+                if (opening[x][y] == BoardRules.EMPTY) continue;
+                grid[x][y] = newBird(opening[x][y], x, y);
+                if (classic) grid[x][y].y += cellH * 2f;
             }
+        }
+        if (classic) {
+            nextRowSeed = rnd.nextLong();
+            announce("LEVEL 1", 1.1f);
+            settleRow();
         }
     }
 
@@ -463,8 +507,21 @@ public class PandoraScene extends Scene {
 
     @Override
     public void update(float dt, double activeSeconds) {
-        if (state == PAUSED) return;
+        if (soundChange != null && soundChange.isDone()) {
+            Audio.settingsChanged();
+            soundChange = null;
+        }
+        if (state == PAUSED) {
+            // Keep the old board alive until the writer has discarded its checkpoint.
+            if (restartRequested && checkpoint.getNow(false)) {
+                boolean pause = pauseAfterRestart;
+                reset();
+                if (pause) setPaused(true);
+            }
+            return;
+        }
         mTime += dt;
+        bannerTime = Math.max(0, bannerTime - dt);
         for (int i = mPopups.size() - 1; i >= 0; i--) {
             Popup p = mPopups.get(i);
             p.t += dt;
@@ -478,7 +535,13 @@ public class PandoraScene extends Scene {
             p.y += p.vy * dt;
             p.vy += 260f * dt;
             p.vx *= 1f - Math.min(0.9f, dt * 2.2f);
-            if (p.life <= 0) mParticles.remove(i);
+            if (p.life <= 0) {
+                int last = mParticles.size() - 1;
+                Particle tail = mParticles.remove(last);
+                if (i != last) mParticles.set(i, tail);
+                p.img = null;
+                spareParticles.addLast(p);
+            }
         }
         for (int i = mSpecials.size() - 1; i >= 0; i--) {
             SpecialFx fx = mSpecials.get(i);
@@ -513,47 +576,45 @@ public class PandoraScene extends Scene {
         if (shakeT > 0) shakeT = Math.max(0f, shakeT - dt * 3.2f);
 
         updatePhase(dt);
+        // Once the board is compact, an unrelated spring need not hold up the next move.
+        // A natural cascade still resolves before any queued throw can change its groups.
+        if (classic && !queuedThrows.isEmpty()) {
+            if (phase == PH_FALL && !waitingForCascade) {
+                waitingForCascade = hasMatch();
+                if (!waitingForCascade) finishResolve();
+            }
+            if (!busy()) commitThrows();
+        }
         updateBirds(dt);
         updateShuffle(dt);
-        if (matchPending && birdsSettled()) {
-            matchGrace -= dt;
-            matchPendingTotal += dt;
+        if (matchPending) {
+            // In Classic a setup throw elsewhere must not delay an existing clear.
+            boolean settled = birdsSettled(classic);
+            if (settled) matchGrace -= dt;
+            if (classic || settled) matchPendingTotal += dt;
             if (matchGrace <= 0f || matchPendingTotal >= 3f) {
                 // The bird in hand is not part of the group: it stays in hand while the board pops.
                 startResolve();
             }
         }
-        if (classic && state == PLAY && classicLevel >= 2 && !busy() && !matchPending) {
-            dropTimer += dt;
-            if (previewReady && dropTimer >= levelDrop()) {
-                dropTimer = 0f;
-                dropPreviewRow();
-            }
-        }
-        if (classic && state == PLAY && !busy() && !matchPending) {
-            if (refillRows <= 0 && birdCount() < REFILL_MIN) armRefill();
-            if (refillRows > 0) {
-                refillTimer += dt;
-                if (refillTimer >= REFILL_STEP) {
-                    refillTimer = 0f;
-                    refillRows--;
-                    riseRows(false);
-                }
-            } else {
-                refillTimer = 0f;
-            }
-        }
+        if (!classic && pendingSrc >= 0 && state == PLAY && !busy()) applyPendingThrow();
 
-        if (pendingSrc >= 0 && state == PLAY && !busy()) applyPendingThrow();
-
-        boolean busy = busy();
+        if (classic) {
+            if (busy() || matchPending) incomingMask = -1;
+            else updateClassic(dt);
+            if (state == OVER) return;
+            // A rise or drop on this frame may have changed the landing under the finger.
+            if (dragging && selX >= 0) previewThrow(throwColumn(dragX));
+        }
+        boolean busy = busy() || (classic && matchPending);
         if (closing || objective.won()) {
             beginClosing();
             if (!busy) endGame();
             return;
         }
 
-        if (hintTimer > 0) {
+        if (blockedTipTime > 0) blockedTipTime -= dt;
+        if (hintTimer > 0 && (!classic || selX < 0)) {
             hintTimer -= dt;
             if (hintTimer <= 0) {
                 hintMove = null;
@@ -565,36 +626,14 @@ public class PandoraScene extends Scene {
             if (recovery.due(dt) && repairBoard()) return;
             if (selX < 0 && !recovery.pending() && !recovery.waitingForRise()) {
                 idleTime += dt;
-                if (idleTime > 4.5f && hintMove == null) {
+                float delay = classic ? ClassicRules.hintDelay(space) : 4.5f;
+                if (learningClassic && classicLevel == 1) delay = Math.min(delay, 1.4f);
+                if (idleTime >= delay && hintMove == null) {
                     hintMove = findHintMove();
                     if (hintMove != null) hintTimer = 3f;
                     else if (challenge) schedulePlayabilityFix();
+                    else if (classic) idleTime = 0f;
                 }
-            }
-        }
-
-        if (classic) {
-            if (maxH() >= rows) {
-                if (!topAlertPlayed) {
-                    topAlertPlayed = true;
-                    Audio.sfx("event_alert.ogg");
-                }
-                if (!dangerPending) {
-                    dangerPending = true;
-                    dangerTimer = 2.5f;
-                    shakeT = 1f;
-                }
-            } else if (maxH() < rows - 1) {
-                topAlertPlayed = false;
-            }
-        }
-        if (dangerPending) {
-            dangerTimer -= dt;
-            if (maxH() < rows) {
-                dangerPending = false;
-            } else if (dangerTimer <= 0f) {
-                endGame();
-                return;
             }
         }
 
@@ -612,8 +651,52 @@ public class PandoraScene extends Scene {
         }
     }
 
+    private void updateClassic(float dt) {
+        if (ClassicRules.critical(space)) {
+            incomingMask = -1;
+            if (!dangerPending) {
+                dangerPending = true;
+                dangerTimer = ClassicRules.RESCUE_SECONDS;
+                shakeT = 1f;
+                Audio.sfx("event_alert.ogg");
+            }
+            dangerTimer -= dt;
+            if (dangerTimer <= 0f) endGame();
+            return;
+        }
+        dangerPending = false;
+        if (columns * rows - space < ClassicRules.refillBelow(classicLevel)) {
+            refillTimer += dt;
+            if (refillTimer >= REFILL_STEP) {
+                refillTimer = 0;
+                consecutiveRefills++;
+                riseRows(false);
+            }
+            return;
+        }
+        refillTimer = 0;
+        if (previewReady) {
+            // The rescue search can take two simulated throws. Reuse it until the board changes.
+            if (incomingMask < 0) incomingMask = ClassicRules.previewMask(boardView(), previewColors, space);
+            dropTimer += dt;
+            if (dropTimer >= ClassicRules.dropInterval(classicLevel)) {
+                dropTimer = 0;
+                dropPreviewRow();
+            }
+        }
+    }
+
+    private void settleRow() {
+        incomingMask = -1;
+        phase = PH_FALL;
+        phaseT = 0;
+        if (mTime >= comboDeadline) chain = 0;
+        hintMove = null;
+        idleTime = 0;
+    }
+
     private boolean busy() {
-        return phase != PH_IDLE || swapPhase != 0 || shuffleT >= 0;
+        return phase != PH_IDLE || shuffleT >= 0;
     }
 
     private void beginClosing() {
@@ -655,7 +738,7 @@ public class PandoraScene extends Scene {
             }
         } else if (phase == PH_FALL) {
             phaseT += dt;
-            if (phaseT >= FALL_DUR && (phaseT >= 0.36f || birdsSettled())) {
+            if (phaseT >= FALL_DUR && (phaseT >= (classic ? 0.62f : 0.36f) || birdsSettled(false))) {
                 if (objective.won()) finishResolve();
                 else stepResolve();
             }
@@ -663,52 +746,75 @@ public class PandoraScene extends Scene {
     }
 
     private void updateBirds(float dt) {
-        float remain = dt;
-        int guard = 0;
-        while (remain > 0.0001f && guard++ < 10) {
-            float h = Math.min(remain, 1f / 120f);
-            remain -= h;
-            for (int x = 0; x < columns; x++) {
-                for (int y = 0; y < rows; y++) {
-                    Bird b = grid[x][y];
-                    if (b == null) continue;
-                    if (dragging && b == held) continue;
-                    float tx = cellCx(b.gx);
-                    float ty = cellCy(b.gy);
-                    b.vx += ((tx - b.x) * SPRING_K - b.vx * SPRING_D) * h;
-                    b.vy += ((ty - b.y) * SPRING_K - b.vy * SPRING_D) * h;
-                    if (b.vy > MAX_FALL_SPEED) b.vy = MAX_FALL_SPEED;
-                    if (b.vy < -MAX_FALL_SPEED) b.vy = -MAX_FALL_SPEED;
-                    b.x += b.vx * h;
-                    b.y += b.vy * h;
-                    if (Math.abs(tx - b.x) < 0.35f && Math.abs(b.vx) < 10f) {
-                        b.x = tx;
-                        b.vx = 0f;
-                    }
-                    if (Math.abs(ty - b.y) < 0.35f && Math.abs(b.vy) < 10f) {
-                        b.y = ty;
-                        b.vy = 0f;
-                    }
-                }
-            }
+        // Springs are independent. Compute the shared time steps once, then visit each bird once.
+        final float stepSize = 1f / 120f;
+        final float stiffness = classic ? 1120f : SPRING_K;
+        final float damping = classic ? 42f : SPRING_D;
+        final float speedLimit = classic ? 1780f : MAX_FALL_SPEED;
+        int steps = 0;
+        float lastStep = 0;
+        for (float remaining = dt; remaining > 0.0001f && steps < 10; steps++) {
+            lastStep = Math.min(remaining, stepSize);
+            remaining -= lastStep;
         }
-        if (phase != PH_CLEAR) {
-            for (int x = 0; x < columns; x++) {
-                for (int y = 0; y < rows; y++) {
-                    Bird b = grid[x][y];
-                    if (b == null) continue;
-                    if (b.pop > 0) b.pop = Math.max(0f, b.pop - dt * 4.5f);
-                    if (b.flash > 0) b.flash = Math.max(0f, b.flash - dt * 3.2f);
-                }
-            }
-        }
-    }
-
-    private boolean birdsSettled() {
         for (int x = 0; x < columns; x++) {
             for (int y = 0; y < rows; y++) {
                 Bird b = grid[x][y];
                 if (b == null) continue;
+                if (b.impact > 0) b.impact = Math.max(0, b.impact - dt * 9f);
+                if (b.birthFlame > 0) b.birthFlame = Math.max(0, b.birthFlame - dt);
+                if (phase != PH_CLEAR) {
+                    if (b.pop > 0) b.pop = Math.max(0f, b.pop - dt * 4.5f);
+                    if (b.flash > 0) b.flash = Math.max(0f, b.flash - dt * 3.2f);
+                }
+                if (dragging && b == held) continue;
+                float tx = cellCx(b.gx);
+                float ty = cellCy(b.gy);
+                if (b.targetColumn >= 0) {
+                    tx = cellCx(b.targetColumn);
+                    ty = cellCy(b.targetRow);
+                }
+                float px = b.x, py = b.y, pvx = b.vx, pvy = b.vy;
+                if (px == tx && py == ty && pvx == 0 && pvy == 0) continue;
+                for (int step = 1; step <= steps; step++) {
+                    float h = step == steps ? lastStep : stepSize;
+                    pvx += ((tx - px) * stiffness - pvx * damping) * h;
+                    float accel = (ty - py) * stiffness - pvy * damping;
+                    // Ramp into a long drop so the release stays grabbable for the first frames.
+                    if (classic && accel > 34000f) accel = 34000f;
+                    pvy += accel * h;
+                    if (pvy > speedLimit) pvy = speedLimit;
+                    if (pvy < -speedLimit) pvy = -speedLimit;
+                    px += pvx * h;
+                    float gap = ty - py;
+                    py += pvy * h;
+                    if (classic && gap > 0 && py >= ty && pvy > 130f) {
+                        b.impact = Math.min(1f, pvy / 460f);
+                    }
+                    if (Math.abs(tx - px) < 0.35f && Math.abs(pvx) < 10f) {
+                        px = tx;
+                        pvx = 0f;
+                    }
+                    if (Math.abs(ty - py) < 0.35f && Math.abs(pvy) < 10f) {
+                        py = ty;
+                        pvy = 0f;
+                    }
+                }
+                b.x = px;
+                b.y = py;
+                b.vx = pvx;
+                b.vy = pvy;
+            }
+        }
+    }
+
+    private boolean birdsSettled(boolean matchedOnly) {
+        for (int x = 0; x < columns; x++) {
+            for (int y = 0; y < rows; y++) {
+                Bird b = grid[x][y];
+                if (b == null || (matchedOnly && b.matchGeneration != matchGeneration)) continue;
+                if (classic && (b.targetColumn >= 0 || (dragging && b == held))) continue;
+                if (classic && (Math.abs(b.x - cellCx(b.gx)) > 1.2f || Math.abs(b.vx) > 40f)) return false;
                 if (Math.abs(b.y - cellCy(b.gy)) > 1.2f || Math.abs(b.vy) > 40f) return false;
             }
         }
@@ -717,14 +823,10 @@ public class PandoraScene extends Scene {
 
     private void startResolve() {
         if (phase != PH_IDLE) return;
+        if (classic && matchPending) learningClassic = false;
         matchPending = false;
         matchPendingTotal = 0f;
-        if (pendingMatch != null) {
-            for (int x = 0; x < columns; x++) {
-                for (int y = 0; y < rows; y++) pendingMatch[x][y] = false;
-            }
-        }
-        if (mTime > comboDeadline) chain = 0;
+        if (!classic && mTime > comboDeadline) chain = 0;
         stepResolve();
     }
 
@@ -744,44 +846,51 @@ public class PandoraScene extends Scene {
             cancelMatchGrace();
             return;
         }
-        if (pendingMatch == null) pendingMatch = new boolean[columns][rows];
-        for (int x = 0; x < columns; x++) {
-            for (int y = 0; y < rows; y++) pendingMatch[x][y] = false;
-        }
+        // Follow identities through compaction. A different triple can have the same size,
+        // while an unrelated throw can shift the original triple without changing its members.
+        boolean refresh = !classic || !matchPending;
+        int previous = matchGeneration++;
         for (List<BoardRules.Cell> group : groups) {
-            for (BoardRules.Cell cell : group) pendingMatch[cell.x()][cell.y()] = true;
+            for (BoardRules.Cell cell : group) {
+                Bird bird = grid[cell.x()][cell.y()];
+                if (bird.matchGeneration != previous) refresh = true;
+                bird.matchGeneration = matchGeneration;
+            }
         }
         if (!matchPending) {
+            if (classic && mTime >= comboDeadline) chain = 0;
             matchPending = true;
             matchPendingTotal = 0f;
             Audio.sfx("Bird_vibration.ogg");
         }
-        matchGrace = 0.85f;
+        if (refresh) matchGrace = 0.85f;
     }
 
     private void cancelMatchGrace() {
         matchPending = false;
         matchGrace = 0f;
         matchPendingTotal = 0f;
-        if (pendingMatch != null) {
-            for (int x = 0; x < columns; x++) {
-                for (int y = 0; y < rows; y++) pendingMatch[x][y] = false;
-            }
-        }
     }
 
     private void stepResolve() {
-        List<List<BoardRules.Cell>> groups = BoardRules.matches(tiles());
+        int[][] board = tiles();
+        List<List<BoardRules.Cell>> groups = BoardRules.matches(board);
         if (groups.isEmpty()) {
             finishResolve();
             return;
         }
-        if (classic) levelCleared += groups.size();
+        if (classic) {
+            playedClear = true;
+            levelCleared += groups.size();
+        }
+        int basePoints = 0, matched = 0, biggest = 0;
         boolean[][] remove = new boolean[columns][rows];
         pendingPowers.clear();
         ArrayDeque<BoardRules.Cell> trigger = new ArrayDeque<>();
-        HashSet<BoardRules.Cell> fired = new HashSet<>();
         for (List<BoardRules.Cell> group : groups) {
+            matched += group.size();
+            basePoints += ClassicRules.points(group.size());
+            biggest = Math.max(biggest, group.size());
             for (BoardRules.Cell cell : group) {
                 remove[cell.x()][cell.y()] = true;
                 if (colorAt(cell.x(), cell.y()) >= POWER_BASE) trigger.add(cell);
@@ -797,24 +906,23 @@ public class PandoraScene extends Scene {
                 if (!hasPower && color >= 0) {
                     pendingPowers.add(new PowerSpawn(group.get(0),
                             BoardRules.Power.tileFor(color, group.size())));
+                    if (classic) {
+                        BoardRules.Cell first = group.get(0);
+                        Bird anchor = grid[first.x()][first.y()];
+                        for (BoardRules.Cell cell : group) grid[cell.x()][cell.y()].mergeTarget = anchor;
+                    }
                 }
             }
         }
+        boolean fired = !trigger.isEmpty();
+        long effects = 0;
         while (!trigger.isEmpty()) {
-            BoardRules.Cell cell = trigger.poll();
-            int tile = colorAt(cell.x(), cell.y());
-            if (tile < POWER_BASE || !fired.add(cell)) continue;
-            BoardRules.Power kind = BoardRules.Power.of(tile);
-            boolean[][] blast = BoardRules.blast(tiles(), cell);
-            for (int x = 0; x < columns; x++) {
-                for (int y = 0; y < rows; y++) {
-                    if (!blast[x][y]) continue;
-                    remove[x][y] = true;
-                    if (colorAt(x, y) >= POWER_BASE) trigger.add(new BoardRules.Cell(x, y));
-                }
-            }
-            spawnPowerFx(kind, cell);
+            BoardRules.Cell cell = trigger.removeFirst();
+            BoardRules.Power kind = BoardRules.blast(board, cell, remove, trigger);
+            if (classic) effects |= 1L << (cell.x() * rows + cell.y());
+            else spawnPowerFx(kind, cell);
         }
+        if (classic && fired) classicPowerFx(effects);
         int count = 0;
         float popX = 0, popY = 0;
         for (int x = 0; x < columns; x++) {
@@ -829,6 +937,24 @@ public class PandoraScene extends Scene {
             finishResolve();
             return;
         }
+        if (!classic) includeAdjacent(remove);
+        chain++;
+        maxCombo = Math.max(maxCombo, chain);
+        int base = classic ? basePoints + (count - matched) * 100 : count * (challenge ? 10 : 100);
+        int gained = base * Math.min(10, chain);
+        score += gained;
+        if (classic && biggest >= 4) announce(biggest + " BIRDS!", 0.9f);
+        if (classic) {
+            comboVal = chain;
+            comboShow = chain > 1 ? 1.25f : 0;
+            shakeT = Math.max(shakeT, fired ? 1f : biggest >= 4 ? 0.55f : chain >= 2 ? 0.35f : 0f);
+            Audio.haptic(fired ? 30 : biggest >= 4 ? 20 : 10);
+        }
+        mPopups.add(new Popup(popX / count, popY / count, gained));
+        markClear(remove);
+    }
+
+    private void includeAdjacent(boolean[][] remove) {
         ArrayList<BoardRules.Cell> adjacentTiles = new ArrayList<>();
         for (int x = 0; x < columns; x++) {
             for (int y = 0; y < rows; y++) {
@@ -839,40 +965,66 @@ public class PandoraScene extends Scene {
             }
         }
         for (BoardRules.Cell cell : adjacentTiles) remove[cell.x()][cell.y()] = true;
-        chain++;
-        maxCombo = Math.max(maxCombo, chain);
-        int gained = count * (challenge ? 10 : 100) * Math.min(10, Math.max(1, chain));
-        score += gained;
-        mPopups.add(new Popup(popX / count, popY / count, gained));
-        markClear(remove);
+    }
+
+    // All 63 Classic cells fit in one mask. Walk top to bottom so a single sweep covers
+    // its column. This limits overdraw and sound bursts without limiting blast propagation.
+    private void classicPowerFx(long effects) {
+        int sweeps = 0, horizontal = 0, vertical = 0, embers = 0, vortices = 0;
+        while (effects != 0) {
+            int index = Long.numberOfTrailingZeros(effects);
+            effects &= effects - 1;
+            int x = index / rows, y = index % rows;
+            BoardRules.Power kind = BoardRules.Power.of(grid[x][y].val);
+            switch (kind) {
+                case SWEEP -> {
+                    if ((sweeps & (1 << x)) != 0) continue;
+                    sweeps |= 1 << x;
+                }
+                case PRISM -> {
+                    if ((horizontal & (1 << y)) == 0) mBeams.add(new BeamFx(false, 320, cellCy(y), 0.24f));
+                    if ((vertical & (1 << x)) == 0) mBeams.add(new BeamFx(true, cellCx(x), 480, 0.24f));
+                    horizontal |= 1 << y;
+                    vertical |= 1 << x;
+                    continue;
+                }
+                case EMBER -> { if (++embers > 8) continue; }
+                case VORTEX -> { if (++vortices > 3) continue; }
+            }
+            spawnPowerFx(kind, new BoardRules.Cell(x, y));
+        }
+        if (embers > 0 || horizontal != 0) Audio.sfx("item_lighting.ogg");
+        if (sweeps != 0) Audio.sfx("item_firebomb.ogg");
+        if (vortices > 0) Audio.sfx("event_rouletteChange.ogg");
     }
 
     private void spawnPowerFx(BoardRules.Power kind, BoardRules.Cell cell) {
         float cx = cellCx(cell.x()), cy = cellCy(cell.y());
         switch (kind) {
             case EMBER -> {
-                if (bombFx[0] != null) mSpecials.add(new SpecialFx(bombFx, cx, cy, 0.45f, 1.5f, true));
-                Audio.sfx("item_lighting.ogg");
+                if (bombFx[0] != null) mSpecials.add(new SpecialFx(bombFx, cx, cy, classic ? 0.30f : 0.45f, 1.5f, true));
+                if (!classic) Audio.sfx("item_lighting.ogg");
             }
             case SWEEP -> {
+                float delay = classic ? 0.018f : 0.045f;
                 for (int y = cell.y(); y < rows; y++) {
                     mSpecials.add(new SpecialFx(firebirds, cellCx(cell.x()), cellCy(y),
-                            0.26f, 1.05f, true, (y - cell.y()) * 0.045f));
+                            0.26f, 1.05f, true, (y - cell.y()) * delay));
                 }
                 if (bombFx[0] != null) {
                     mSpecials.add(new SpecialFx(bombFx, cellCx(cell.x()), cellCy(rows - 1),
-                            0.5f, 2.1f, true, (rows - cell.y()) * 0.045f));
+                            classic ? 0.3f : 0.5f, 2.1f, true, (rows - cell.y()) * delay));
                 }
-                Audio.sfx("item_firebomb.ogg");
+                if (!classic) Audio.sfx("item_firebomb.ogg");
             }
             case PRISM -> {
                 mBeams.add(new BeamFx(false, 320f, cy, 0.30f));
                 mBeams.add(new BeamFx(true, cx, 480f, 0.30f));
-                Audio.sfx("item_lighting.ogg");
+                if (!classic) Audio.sfx("item_lighting.ogg");
             }
             case VORTEX -> {
-                if (holeFx[0] != null) mSpecials.add(new SpecialFx(holeFx, cx, cy, 0.7f, 2.4f, true));
-                Audio.sfx("event_rouletteChange.ogg");
+                if (holeFx[0] != null) mSpecials.add(new SpecialFx(holeFx, cx, cy, classic ? 0.42f : 0.7f, 2.4f, true));
+                if (!classic) Audio.sfx("event_rouletteChange.ogg");
             }
         }
     }
@@ -900,8 +1052,10 @@ public class PandoraScene extends Scene {
         spawnClearFx(remove);
         phase = PH_CLEAR;
         phaseT = 0;
+        waitingForCascade = false;
+        if (!queuedThrows.isEmpty()) planThrows();
         Audio.sfx("Bird_remove.ogg");
-        Audio.haptic(14);
+        if (!classic) Audio.haptic(14);
     }
 
     private boolean isLetter(int tile) {
@@ -913,9 +1067,11 @@ public class PandoraScene extends Scene {
             Bird bird = grid[spawn.cell.x()][spawn.cell.y()];
             bird.val = spawn.tile;
             bird.dying = false;
+            bird.mergeTarget = null;
             bird.pop = 1;
             if (!challenge && BoardRules.Power.of(spawn.tile) == BoardRules.Power.EMBER) {
-                mSpecials.add(new SpecialFx(firebirds, bird.x, bird.y, 0.55f, 1.2f, true));
+                if (classic) bird.birthFlame = BIRTH_FLAME_DURATION;
+                else mSpecials.add(new SpecialFx(firebirds, bird.x, bird.y, 0.55f, 1.2f, true));
             }
         }
         if (!pendingPowers.isEmpty()) Audio.sfx("Bird_vibration.ogg");
@@ -936,6 +1092,10 @@ public class PandoraScene extends Scene {
                 }
                 write--;
             }
+        }
+        if (classic) {
+            space = columns * rows - totalBirds();
+            if (!ClassicRules.critical(space)) dangerPending = false;
         }
         objective.finishClear();
         resyncHeld();
@@ -959,30 +1119,35 @@ public class PandoraScene extends Scene {
     private void finishResolve() {
         phase = PH_IDLE;
         phaseT = 0f;
+        if (classic && !playedClear) return;
+        playedClear = false;
         if (chain >= 2) {
             comboVal = chain;
-            comboShow = 1.8f;
-            shakeT = 1f;
+            if (!classic) {
+                comboShow = 1.8f;
+                shakeT = 1f;
+            }
             Audio.sfx("pandora_up.ogg");
             for (int i = 0; i < 12; i++) {
                 Region st = stars[visualRandom.nextInt(stars.length)];
                 if (st == null) continue;
-                mParticles.add(new Particle(st, 320 + (visualRandom.nextFloat() - 0.5f) * 300f,
+                emitParticle(st, 320 + (visualRandom.nextFloat() - 0.5f) * 300f,
                         420 + (visualRandom.nextFloat() - 0.5f) * 180f,
                         (visualRandom.nextFloat() - 0.5f) * 260f, -110f - visualRandom.nextFloat() * 180f,
-                        0.45f + visualRandom.nextFloat() * 0.3f, 0.35f, 1f, 1f, 0.92f, 0.45f, true));
+                        0.45f + visualRandom.nextFloat() * 0.3f, 0.35f, 1f, 1f, 0.92f, 0.45f, true);
             }
         }
-        comboDeadline = mTime + 2.5f;
+        comboDeadline = mTime + (classic ? ClassicRules.COMBO_SECONDS : 2.5f);
         if (classic && !closing && state == PLAY) {
             while (levelCleared >= levelNeed()) {
                 levelCleared -= levelNeed();
                 classicLevel++;
+                levelText = Integer.toString(classicLevel);
+                announce("LEVEL " + classicLevel, 1.2f);
                 dropTimer = 0f;
                 Audio.sfx("pandora_up.ogg");
                 preparePreviewRow();
             }
-            if (hasMatch()) autoResolve();
             return;
         }
         if (!closing && !objective.won()) {
@@ -1001,9 +1166,20 @@ public class PandoraScene extends Scene {
         return false;
     }
 
+    private void emitParticle(Region image, float x, float y, float vx, float vy, float duration,
+                              float start, float end, float r, float g, float b, boolean additive) {
+        if (mParticles.size() >= MAX_PARTICLES) return;
+        Particle p = spareParticles.pollLast();
+        if (p == null) p = new Particle();
+        p.set(image, x, y, vx, vy, duration, start, end, r, g, b, additive);
+        mParticles.add(p);
+    }
+
     private void spawnClearFx(boolean[][] remove) {
         Region pixel = assets.white();
-        int rays = 8;
+        int cells = 0;
+        for (boolean[] column : remove) for (boolean hit : column) if (hit) cells++;
+        int rays = Math.min(8, (MAX_PARTICLES - mParticles.size()) / Math.max(1, cells));
         for (int x = 0; x < columns; x++) {
             for (int y = 0; y < rows; y++) {
                 if (!remove[x][y]) continue;
@@ -1011,41 +1187,21 @@ public class PandoraScene extends Scene {
                 for (int ray = 0; ray < rays; ray++) {
                     double angle = turn + ray * Math.PI * 2 / rays;
                     float speed = ray % 2 == 0 ? 255 : 155;
-                    mParticles.add(new Particle(pixel, cellCx(x), cellCy(y),
+                    emitParticle(pixel, cellCx(x), cellCy(y),
                             (float) Math.cos(angle) * speed, (float) Math.sin(angle) * speed,
-                            0.23f, ray % 2 == 0 ? 8 : 5, 1, 1, 1, 1, true));
+                            0.23f, ray % 2 == 0 ? 8 : 5, 1, 1, 1, 1, true);
                 }
             }
         }
     }
 
-    private void powerBlast(int cx, int cy) {
-        boolean[][] remove = BoardRules.blast(tiles(), new BoardRules.Cell(cx, cy));
-        int count = 0;
-        for (boolean[] column : remove) {
-            for (boolean target : column) if (target) count++;
-        }
-        int blastScore = count * (challenge ? 20 : 200);
-        score += blastScore;
-        mPopups.add(new Popup(cellCx(cx), cellCy(cy), blastScore));
-        if (!challenge && BoardRules.Power.of(colorAt(cx, cy)) == BoardRules.Power.EMBER) {
-            mSpecials.add(new SpecialFx(firebirds, cellCx(cx), cellCy(cy), 0.55f, 1.5f, true));
-        }
-        chain = 0;
-        markClear(remove);
-        shakeT = 1f;
-        Audio.sfx("item_lighting.ogg");
+    private void beginClassicRow() {
+        rowRandom.setSeed(nextRowSeed);
+        nextRowSeed = rowRandom.nextLong();
     }
 
     private void riseRows(boolean repair) {
         if (dangerPending) return;
-        if (classic && maxH() >= rows) {
-            dangerPending = true;
-            dangerTimer = 2.5f;
-            shakeT = 1f;
-            Audio.sfx("event_alert.ogg");
-            return;
-        }
         int specialColumn = -1;
         int special = BoardRules.EMPTY;
         if (!repair) naturalRises++;
@@ -1064,6 +1220,7 @@ public class PandoraScene extends Scene {
                 break;
             }
         }
+        if (classic) beginClassicRow();
         boolean moved = false;
         for (int x = 0; x < columns; x++) {
             int h = colHeight(x);
@@ -1072,7 +1229,12 @@ public class PandoraScene extends Scene {
                 grid[x][y] = grid[x][y + 1];
                 if (grid[x][y] != null) grid[x][y].gy = y;
             }
-            int value = x == specialColumn ? special : rnd.nextInt(COLORS);
+            int value = classic ? ClassicRules.nextColor(rowRandom, classicLevel)
+                    : x == specialColumn ? special : rnd.nextInt(COLORS);
+            if (classic && consecutiveRefills > 1) {
+                value = ClassicRules.quietColor(value, colorAt(x - 1, rows - 1),
+                        colorAt(x, rows - 2), classicLevel);
+            }
             Bird nb = newBird(value, x, rows - 1);
             nb.y = cellCy(rows - 1) + cellH * 1.25f;
             nb.vy = -120f;
@@ -1091,24 +1253,14 @@ public class PandoraScene extends Scene {
             if (!classic && density() < 0.34f) {
                 riseTimer = Math.max(riseTimer, riseInterval() - 1.1f);
             }
-            if (hasMatch()) autoResolve();
+            if (classic) {
+                space = columns * rows - totalBirds();
+                settleRow();
+            } else if (hasMatch()) autoResolve();
             else if (challenge) schedulePlayabilityFix();
         } else {
             schedulePlayabilityFix();
         }
-    }
-
-    /**
-     * Books the rows a sparse board is missing. The original lifts the pile from underneath, one or
-     * two rows at a time; the count only decides <em>whether</em> to refill, never that birds
-     * should trickle in one by one. Rows that would not fit under the tallest column are dropped,
-     * so a tall stack is never shoved into the ceiling by a top-up.
-     */
-    private void armRefill() {
-        int headroom = rows - 1 - maxH();
-        if (headroom <= 0) return;
-        refillTimer = REFILL_STEP;
-        refillRows = Math.min(1 + rnd.nextInt(2), headroom);
     }
 
     private boolean hasTile(int min, int max) {
@@ -1124,27 +1276,22 @@ public class PandoraScene extends Scene {
         if (bg != null) g.draw(bg, 0, 0, 640, 960, 1f);
         if (board != null) g.draw(board, boardX, boardY, boardW, boardH, 1f);
         if (classic && grass != null) g.draw(grass, 0, 912, 640, 88, 1f);
-        if (classic && bg != null) {
-            topStrip.texture = bg.texture;
-            topStrip.u0 = 0f;
-            topStrip.v0 = 0f;
-            topStrip.u1 = 1f;
-            topStrip.v1 = 170f / 960f;
-            topStrip.ow = 640;
-            topStrip.oh = 170;
-            g.draw(topStrip, 0, 0, 640, 170, 1f);
-        }
+        // Keep the alert behind the birds so top-row colors remain readable during rescue.
+        if (classic && state == PLAY) drawDanger(g);
         if (classic && previewReady && previewColors != null) {
             for (int x = 0; x < columns; x++) {
                 Region r = x < previewColors.length ? birds[previewColors[x]] : null;
                 if (r == null) continue;
-                float bob = (float) Math.sin(mTime * 2.4f + x * 0.7f) * 2f;
-                g.drawCentered2(r, cellCx(x), PREVIEW_Y + bob, birdScale, birdScale, 1f);
+                boolean active = previewWillDrop(x);
+                float bob = active ? (float) Math.sin(mTime * 2.4f + x * 0.7f) * 2f : 0f;
+                float scale = active ? birdScale : birdScale * 0.76f;
+                g.drawCentered2(r, cellCx(x), PREVIEW_Y + bob, scale, scale, active ? 1f : 0.4f);
             }
         }
 
-        float shX = shakeT > 0 ? (float) Math.sin(mTime * 54f) * 5.5f * shakeT : 0f;
-        float shY = shakeT > 0 ? (float) Math.cos(mTime * 47f) * 4f * shakeT : 0f;
+        float shake = classic && dragging ? 0 : shakeT;
+        float shX = shake > 0 ? (float) Math.sin(mTime * 54f) * 5.5f * shake : 0f;
+        float shY = shake > 0 ? (float) Math.cos(mTime * 47f) * 4f * shake : 0f;
         float shScale = shuffleScale();
 
         for (int y = 0; y < rows; y++) {
@@ -1183,14 +1330,18 @@ public class PandoraScene extends Scene {
                     }
                 }
                 float matchPulse = 0f;
-                if (matchPending && pendingMatch != null && pendingMatch[x][y]) {
+                if (matchPending && b.matchGeneration == matchGeneration) {
                     matchPulse = (float) Math.sin(mTime * 42f + x * 1.7f + y * 2.3f);
                     cx += matchPulse * 3.0f;
                     cy += (float) Math.cos(mTime * 37f + x * 2.1f + y * 1.3f) * 2.2f;
                     sc *= 1.04f + 0.04f * matchPulse;
                 }
-                drawBirdValue(g, b, cx + dx, cy + dy, sc, sc, 1f);
-                if (matchPulse != 0f) {
+                // Compress at contact, keeping the feet on the stack and the aura centered.
+                float squash = b.impact * 0.10f;
+                cy += squash * cellH * 0.5f;
+                float light = classic && matchPulse != 0f ? 0.22f + 0.10f * Math.abs(matchPulse) : 0;
+                drawBirdValue(g, b, cx + dx, cy + dy, sc * (1 + squash), sc * (1 - squash), 1f, light);
+                if (!classic && matchPulse != 0f) {
                     drawWhiteFlash(g, b, cx + dx, cy + dy, sc, 0.22f + 0.10f * Math.abs(matchPulse));
                 }
                 if (hint) {
@@ -1210,21 +1361,7 @@ public class PandoraScene extends Scene {
             }
         }
 
-        if (selX >= 0 && selY >= 0 && grid[selX][selY] != null) {
-            Bird b = grid[selX][selY];
-            float cx = dragging ? dragX : cellCx(selX) + shX;
-            float cy = dragging ? dragY - 10f : cellCy(selY) + shY;
-            float pulse = 0.5f + 0.5f * (float) Math.sin(mTime * 10f);
-            if (!dragging) cy -= 2.5f * pulse;
-            if (glowCloud != null) {
-                g.setAdditive(true);
-                float gs = 2.45f + 0.15f * pulse;
-                g.drawCentered2(glowCloud, cx, cy, gs, gs, 0.34f + 0.16f * pulse);
-                g.setAdditive(false);
-            }
-            float sc = 1.18f + 0.03f * pulse;
-            drawBirdValue(g, b, cx, cy, sc, sc, 1f);
-        }
+        if (!classic) drawHeld(g, shX, shY);
 
         if (selX >= 0 && hoverX >= 0 && hoverY >= 0 && hoverY < rows && glowCloud != null) {
             float pulse = 0.5f + 0.5f * (float) Math.sin(mTime * 10f);
@@ -1233,7 +1370,7 @@ public class PandoraScene extends Scene {
             g.drawCentered2(glowCloud, cellCx(hoverX), cellCy(hoverY), gs, gs, 0.42f + 0.18f * pulse);
             g.setAdditive(false);
         }
-        if (hintMove != null && glowCloud != null) {
+        if (hintMove != null && glowCloud != null && (!classic || hoverX < 0)) {
             float pulse = 0.5f + 0.5f * (float) Math.sin(mTime * 8f);
             int hx = hintMove.to().x(), hy = hintMove.to().y();
             g.setAdditive(true);
@@ -1256,18 +1393,26 @@ public class PandoraScene extends Scene {
                 Ui.accent(store.current().theme()), timeLeft, score, closing);
         else drawPandoraHud(g);
 
-        if (comboShow > 0 && comboVal >= 2) {
+
+        if (comboShow > 0 && comboVal >= 2 && (!classic || rescueLabel() == null)) {
             float a = Math.min(1f, comboShow * 2f);
             if (challenge) {
                 assets.ui().centered(g, "Chain x" + comboVal, 320, 231, 25, Ui.PAPER);
             } else {
-                String number = Integer.toString(comboVal);
-                float digitW = measure(comboFont, number, 0.62f);
-                float wordW = 224f;
+                if (lastCombo != comboVal) {
+                    lastCombo = comboVal;
+                    comboTextNumber = Integer.toString(comboVal);
+                }
+                String number = comboTextNumber;
+                float size = classic ? 0.72f + 0.18f * Math.max(0f, (comboShow - 1.1f) / 0.15f) : 1f;
+                float top = classic ? 190 : 300;
+                float digitW = measure(comboFont, number, 0.62f * size);
+                float wordW = 224f * size;
                 float x0 = 320f - (digitW + wordW - 10f) / 2f;
-                Region img = comboVal - 1 < comboText.length ? comboText[comboVal - 1] : null;
-                if (img != null) g.draw(img, x0 + digitW - 6f, 300, wordW, 50, a);
-                drawNumberLeft(g, comboFont, number, x0, 294, 0.62f, a);
+                int label = classic ? Math.min(comboText.length - 1, comboVal - 2) : comboVal - 1;
+                Region img = label < comboText.length ? comboText[label] : null;
+                if (img != null) g.draw(img, x0 + digitW - 6f, top, wordW, 50 * size, a);
+                drawNumberLeft(g, comboFont, number, x0, top - 6, 0.62f * size, a);
             }
         }
         if (mode == GameMode.PANDORA && startBanner > 0) {
@@ -1277,11 +1422,17 @@ public class PandoraScene extends Scene {
         }
 
         drawPopups(g);
-        if (!challenge) drawDanger(g);
+        if (!classic && !challenge) drawDanger(g);
+        if (classic && state == PLAY) {
+            drawClassicFeedback(g);
+            drawHeld(g, shX, shY);
+        }
 
         if (state == PAUSED) {
             g.drawTint(assets.white(), 0, 0, 640, 960, 0.35f, 0f, 0f, 0f);
-            if (pausePanel != null) {
+            if (classic) {
+                drawClassicPause(g);
+            } else if (pausePanel != null) {
                 g.draw(pausePanel, 0, 248, 640, 463, 1f);
                 Region snd = store.current().effects() ? pauseSoundOn : pauseSoundOff;
                 if (snd != null) g.drawCentered(snd, 68, 462, 1.25f, 1f);
@@ -1293,11 +1444,38 @@ public class PandoraScene extends Scene {
         }
     }
 
+    private void drawHeld(Gfx g, float shX, float shY) {
+        if (selX >= 0 && selY >= 0 && grid[selX][selY] != null) {
+            Bird b = grid[selX][selY];
+            float cx = dragging ? dragX : (classic ? b.x : cellCx(selX)) + shX;
+            float cy = dragging ? dragY - DRAG_LIFT : (classic ? b.y : cellCy(selY)) + shY;
+            if (classic && dragging) {
+                float weight = gripWeight(dragX, dragY);
+                cx += (b.x - downX) * weight;
+                cy += (b.y - downY + DRAG_LIFT) * weight;
+            }
+            float pulse = 0.5f + 0.5f * (float) Math.sin(mTime * 10f);
+            if (!dragging) cy -= 2.5f * pulse;
+            if (glowCloud != null) {
+                g.setAdditive(true);
+                float gs = 2.45f + 0.15f * pulse;
+                g.drawCentered2(glowCloud, cx, cy, gs, gs, 0.34f + 0.16f * pulse);
+                g.setAdditive(false);
+            }
+            float sc = 1.18f + 0.03f * pulse;
+            drawBirdValue(g, b, cx, cy, sc, sc, 1f);
+        }
+    }
+
     private boolean at(BoardRules.Cell cell, int x, int y) {
         return cell.x() == x && cell.y() == y;
     }
 
     private void drawBirdValue(Gfx g, Bird b, float cx, float cy, float sx, float sy, float alpha) {
+        drawBirdValue(g, b, cx, cy, sx, sy, alpha, 0);
+    }
+
+    private void drawBirdValue(Gfx g, Bird b, float cx, float cy, float sx, float sy, float alpha, float light) {
         float v = Math.abs(b.vy);
         float stretch = Math.min(0.09f, v / 9000f);
         sx *= 1f - stretch * 0.45f;
@@ -1308,12 +1486,26 @@ public class PandoraScene extends Scene {
         } else if (val >= POWER_BASE) {
             int kind = BoardRules.Power.of(val).ordinal();
             int color = (val - POWER_BASE) % COLORS;
-            drawPowerBird(g, kind, color, cx, cy, (sx + sy) * 0.5f, alpha);
+            float scale = (sx + sy) * 0.5f;
+            if (b.birthFlame > 0 && !b.dying) {
+                float life = b.birthFlame / BIRTH_FLAME_DURATION;
+                int frame = Math.min(firebirds.length - 1, (int) ((1f - life) * firebirds.length));
+                g.setAdditive(true);
+                g.drawCentered(firebirds[frame], cx, cy, scale * 1.15f, alpha * Math.min(0.85f, life * 2));
+                g.setAdditive(false);
+            }
+            drawPowerBird(g, kind, color, cx, cy, sx, sy, alpha);
         } else if (val >= LETTER_BASE) {
             Region r = letterTiles[Math.min(letterTiles.length - 1, val - LETTER_BASE)];
             g.drawCentered2(r, cx, cy, 1.05f * sx, 1.05f * sy, alpha);
         } else if (val >= 0 && val < birds.length) {
-            g.drawCentered2(birds[val], cx, cy, birdScale * sx, birdScale * sy, alpha);
+            if (light > 0 && birds[val] != null) {
+                // Brighten in the existing sprite batch, avoiding two blend switches per bird.
+                float w = birds[val].ow * birdScale * sx, h = birds[val].oh * birdScale * sy;
+                g.drawTint(birds[val], cx - w / 2, cy - h / 2, w, h, alpha, 1 + light, 1 + light, 1 + light);
+            } else {
+                g.drawCentered2(birds[val], cx, cy, birdScale * sx, birdScale * sy, alpha);
+            }
         }
     }
 
@@ -1329,6 +1521,14 @@ public class PandoraScene extends Scene {
 
     private void drawDying(Gfx g, Bird b, float cx, float cy) {
         float k = b.dieT;
+        if (b.mergeTarget != null) {
+            float t = k * k * (3f - 2f * k);
+            boolean anchor = b == b.mergeTarget;
+            float scale = anchor ? 1f + 0.22f * t : 1f - 0.65f * t;
+            drawBirdValue(g, b, cx + (b.mergeTarget.x - b.x) * t,
+                    cy + (b.mergeTarget.y - b.y) * t, scale, scale, anchor ? 1f : 1f - t);
+            return;
+        }
         float s;
         float a;
         if (k < 0.42f) {
@@ -1345,11 +1545,17 @@ public class PandoraScene extends Scene {
         float px = cx + jx;
         float py = cy + jy;
 
-        drawBirdValue(g, b, px, py, s, s, a);
-        if (k < 0.55f) drawWhiteFlash(g, b, px, py, s, (1f - k / 0.55f) * 0.85f);
+        float light = Math.max(0, 1f - k / 0.55f) * 0.85f;
+        drawBirdValue(g, b, px, py, s, s, a, classic ? light : 0);
+        if (!classic && light > 0) drawWhiteFlash(g, b, px, py, s, light);
     }
 
     private void drawPowerBird(Gfx g, int kind, int color, float cx, float cy, float scale, float alpha) {
+        drawPowerBird(g, kind, color, cx, cy, scale, scale, alpha);
+    }
+
+    private void drawPowerBird(Gfx g, int kind, int color, float cx, float cy, float sx, float sy, float alpha) {
+        float scale = (sx + sy) * 0.5f;
         Region[] frames = powerFrames[Math.min(3, Math.max(0, kind))];
         int idx = (int) (mTime * 12f) % frames.length;
         Region aura = frames[idx];
@@ -1359,12 +1565,14 @@ public class PandoraScene extends Scene {
             g.setAdditive(false);
         }
         Region bird = birds[color];
-        if (bird != null) g.drawCentered2(bird, cx, cy, birdScale * scale, birdScale * scale, alpha);
+        if (bird != null) g.drawCentered2(bird, cx, cy, birdScale * (classic ? sx : scale),
+                birdScale * (classic ? sy : scale), alpha);
     }
 
     private void drawParticles(Gfx g) {
         boolean additiveOn = false;
-        for (Particle p : mParticles) {
+        for (int i = 0; i < mParticles.size(); i++) {
+            Particle p = mParticles.get(i);
             if (p.img == null) continue;
             float k = 1f - p.life / p.max;
             float scale = p.s0 + (p.s1 - p.s0) * k;
@@ -1383,7 +1591,8 @@ public class PandoraScene extends Scene {
 
     private void drawSpecials(Gfx g) {
         boolean additiveOn = false;
-        for (SpecialFx fx : mSpecials) {
+        for (int i = 0; i < mSpecials.size(); i++) {
+            SpecialFx fx = mSpecials.get(i);
             if (fx.frames == null || fx.frames.length == 0 || fx.t < 0) continue;
             if (fx.additive != additiveOn) {
                 additiveOn = fx.additive;
@@ -1397,28 +1606,31 @@ public class PandoraScene extends Scene {
     }
 
     private void drawBeams(Gfx g) {
-        for (BeamFx beam : mBeams) {
+        if (mBeams.isEmpty()) return;
+        g.setAdditive(true);
+        for (int i = 0; i < mBeams.size(); i++) {
+            BeamFx beam = mBeams.get(i);
             float a = Math.max(0f, 1f - beam.t / beam.dur);
             if (a <= 0f) continue;
-            g.setAdditive(true);
             if (beam.vertical) {
                 g.drawTint(assets.white(), beam.x - 22, 0, 44, 960, a * 0.55f, 1f, 1f, 1f);
             } else {
                 g.drawTint(assets.white(), 0, beam.y - 16, 640, 32, a * 0.55f, 1f, 1f, 1f);
             }
-            g.setAdditive(false);
         }
+        g.setAdditive(false);
     }
 
     private void drawPopups(Gfx g) {
-        for (Popup p : mPopups) {
+        for (int i = 0; i < mPopups.size(); i++) {
+            Popup p = mPopups.get(i);
             float k = Math.min(1f, p.t / 1.05f);
             float inK = Math.min(1f, p.t / 0.14f);
             float s = 0.62f + 0.52f * easeOutBack(inK);
             if (p.t > 0.3f) s -= Math.min(0.12f, (p.t - 0.3f) * 0.4f);
             float a = k > 0.62f ? Math.max(0f, (1f - k) / 0.38f) : 1f;
             float py = p.y - 46f * easeOut(k) - 8f;
-            String str = Integer.toString(p.value);
+            String str = p.text;
             float w = measure(timerFont, str, s);
             float px = p.x - w / 2f;
             if (challenge) assets.ui().centered(g, "+" + str, p.x, py, 28 * s, Ui.PAPER);
@@ -1466,56 +1678,118 @@ public class PandoraScene extends Scene {
     private void drawClassicHud(Gfx g) {
         drawTreeGauge(g);
         if (levelLabel != null) g.draw(levelLabel, 504, 16, 64, 20, 1f);
-        int level = classicLevel();
-        Region lr = menuLevelFont[Math.min(9, level)];
-        if (lr != null) {
-            g.draw(lr, 580, 14, lr.ow * 1.0f, lr.oh * 1.0f, 1f);
+        if (lastScore != score) {
+            lastScore = score;
+            scoreText = Integer.toString(score);
         }
-        drawNumberRight(g, menuScoreFont, Integer.toString(score), 584, 46, 1.05f, 1f);
+        drawNumberRight(g, menuScoreFont, levelText, 600, 14, 0.78f, 1f);
+        drawNumberRight(g, menuScoreFont, scoreText, 602, 46, 1.05f, 1f);
+        if (previewReady && !dangerPending) {
+            float fraction = dropTimer / ClassicRules.dropInterval(classicLevel);
+            assets.ui().block(g, gridLeft, 170, columns * cellW * fraction, 5,
+                    fraction > 0.8f ? 0xff7546 : 0xffda7a, 0.92f);
+        }
     }
 
-    private int classicLevel() {
-        return classicLevel;
+    private void announce(String text, float duration) {
+        banner = text;
+        bannerTime = duration;
+    }
+
+    String classicTip() {
+        if (state != PLAY || !learningClassic || classicLevel != 1 || busy() || dangerPending) return null;
+        if (matchPending) return "Add more while they shake!";
+        if (blockedTipTime > 0) return "Pick a bird next to a gap.";
+        if (selX < 0) return hintMove == null ? null : "Drag the glowing bird to the star.";
+        if (dragging && hoverX >= 0) return "Release. Join 3 of one color!";
+        return hintMove != null ? "Drag to the star." : "Drag to a different stack.";
+    }
+
+    String rescueLabel() {
+        if (!dangerPending || matchPending || busy() || !ClassicRules.critical(space)) return null;
+        int second = (int) Math.ceil(dangerTimer);
+        if (second != lastRescueSecond || space != lastRescueSpace) {
+            lastRescueSecond = second;
+            lastRescueSpace = space;
+            rescueText = "FREE " + (ClassicRules.SAFE_SPACES - space) + " MORE   " + second + "s";
+        }
+        return rescueText;
+    }
+
+    private void drawClassicFeedback(Gfx g) {
+        Ui ui = assets.ui();
+        String tip = classicTip();
+        if (tip != null) {
+            // Level one has no incoming row. Keep the whole playfield available for grabs.
+            ui.rounded(g, 74, 106, 492, 52, 18, 0x163d34);
+            ui.centered(g, tip, 320, 118, 22, 0xffedbc);
+        }
+        String rescue = rescueLabel();
+        if (rescue != null) {
+            ui.rounded(g, 154, 178, 332, 52, 18, 0x90281a);
+            ui.centered(g, rescue, 320, 186, 32, 0xffedbc);
+        } else if (bannerTime > 0) {
+            float size = 30 + 5 * Math.min(1f, bannerTime * 4);
+            float y = 36;
+            ui.centered(g, banner, 323, y + 4, size, 0x512317);
+            ui.centered(g, banner, 320, y, size, 0xffdd72);
+        }
+        if (selX >= 0 && hoverX >= 0 && hoverY >= 0 && held != null) {
+            float x = cellCx(hoverX), y = cellCy(hoverY);
+            int color = BoardRules.colorOf(held.val);
+            if (held.val >= POWER_BASE) {
+                drawPowerBird(g, BoardRules.Power.of(held.val).ordinal(), color, x, y, 1f, 0.42f);
+            } else {
+                g.drawCentered(birds[color], x, y, birdScale, 0.42f);
+            }
+            ui.block(g, x - 28, y + 32, 56, 4, 0xffe18c, 0.94f);
+        } else if (hintMove != null && hintTimer > 0) {
+            float t = selX >= 0 ? 1f : Math.min(1f, (3 - hintTimer) % 1f * 1.4f);
+            BoardRules.Cell a = hintMove.from(), b = hintMove.to();
+            float x = cellCx(a.x()) + (cellCx(b.x()) - cellCx(a.x())) * t;
+            float y = cellCy(a.y()) + (cellCy(b.y()) - cellCy(a.y())) * t - 64 * t * (1 - t);
+            if (star != null) g.drawCentered(star, x, y, 0.9f, 1f);
+        }
     }
 
     private int levelNeed() {
-        if (classicLevel >= 10) return 120;
-        return LEVEL_NEED[Math.min(LEVEL_NEED.length - 1, Math.max(0, classicLevel - 1))];
-    }
-
-    private float levelDrop() {
-        if (classicLevel >= 10) return 1.7f;
-        return LEVEL_DROP[Math.min(LEVEL_DROP.length - 1, Math.max(0, classicLevel - 1))];
+        return ClassicRules.goal(classicLevel);
     }
 
     private void preparePreviewRow() {
         if (previewReady || classicLevel < 2) return;
-        if (previewColors == null) previewColors = new int[columns];
-        for (int x = 0; x < columns; x++) previewColors[x] = rnd.nextInt(COLORS);
+        beginClassicRow();
+        for (int x = 0; x < columns; x++) previewColors[x] = ClassicRules.nextColor(rowRandom, classicLevel);
+        incomingMask = -1;
         previewReady = true;
+    }
+
+    boolean previewWillDrop(int column) {
+        return incomingMask > 0 && (incomingMask & (1 << column)) != 0;
     }
 
     private void dropPreviewRow() {
         if (!previewReady || state != PLAY) return;
-        for (int x = 0; x < columns; x++) {
-            if (colHeight(x) >= rows) {
-                endGame();
-                return;
-            }
+        int mask = incomingMask;
+        previewReady = false;
+        if (mask == 0) {
+            preparePreviewRow();
+            return;
         }
         for (int x = 0; x < columns; x++) {
+            if ((mask & (1 << x)) == 0) continue;
             int landing = rows - 1 - colHeight(x);
+            space--;
             Bird bird = newBird(previewColors[x], x, landing);
             bird.y = PREVIEW_Y;
             bird.vy = 0f;
             grid[x][landing] = bird;
         }
-        previewReady = false;
         shakeT = Math.max(shakeT, 0.35f);
         Audio.sfx("Bird_add.ogg");
         idleTime = 0;
         hintMove = null;
-        if (hasMatch()) autoResolve();
+        settleRow();
         preparePreviewRow();
     }
 
@@ -1523,7 +1797,7 @@ public class PandoraScene extends Scene {
         if (gaugeBar == null) return;
         float x = 62f, y = 190f, fullW = 520f, h = 22f;
         float f = Math.min(1f, levelCleared / (float) levelNeed());
-        if (f < 0.08f) f = 0.08f;
+        f = Math.max(0.003f, f);
         float w = fullW * f;
         Region part = gaugePart;
         part.texture = gaugeBar.texture;
@@ -1535,10 +1809,6 @@ public class PandoraScene extends Scene {
         part.oh = gaugeBar.oh;
         g.draw(part, x, y, w, h, 1f);
         if (gaugeHead != null) g.drawCentered(gaugeHead, x + w, y + h / 2f, 1f, 1f);
-        if (dangerPending && gaugeAlert != null) {
-            float pulse = 0.5f + 0.5f * (float) Math.sin(mTime * 8f);
-            g.draw(gaugeAlert, 15, 145, 610, 117, 0.55f + 0.40f * pulse);
-        }
     }
 
     private void drawGaugeFill(Gfx g, float badgeCx) {
@@ -1558,8 +1828,7 @@ public class PandoraScene extends Scene {
     }
 
     private void drawDanger(Gfx g) {
-        int h = maxH();
-        boolean topRow = h >= rows - 1;
+        boolean topRow = classic ? ClassicRules.warning(space) : maxH() >= rows - 1;
         if (!topRow && !dangerPending) {
             if (!classic && timeLeft <= 10f) drawLowTime(g);
             return;
@@ -1579,7 +1848,7 @@ public class PandoraScene extends Scene {
             Region wp = assets.white();
             g.drawTint(wp, 0, topY, 14, gridBottom - topY, a, 1f, 0.1f, 0.1f);
             g.drawTint(wp, 626, topY, 14, gridBottom - topY, a, 1f, 0.1f, 0.1f);
-            g.drawTint(wp, 0, 0, 640, 960, 0.10f + 0.10f * pulse, 1f, 0f, 0f);
+            if (!classic) g.drawTint(wp, 0, 0, 640, 960, 0.10f + 0.10f * pulse, 1f, 0f, 0f);
             if (gaugeAlert != null) {
                 g.draw(gaugeAlert, 15, 145, 610, 117, 0.45f + 0.45f * pulse);
             }
@@ -1686,6 +1955,17 @@ public class PandoraScene extends Scene {
     }
 
     private void drawResult(Gfx g) {
+        if (confirmingDiscard) {
+            Ui ui = assets.ui();
+            g.drawTint(assets.white(), 0, 0, 640, 960, 0.5f, 0f, 0f, 0f);
+            ClassicUi.panel(g, ui);
+            ui.centered(g, "SAVE FAILED", 320, 251, 42, 0xffdf80);
+            ui.centered(g, "SCORE " + result.score(), 320, 324, 32, Ui.PAPER);
+            ui.centered(g, "Leaving may lose this score.", 320, 380, 26, Ui.PAPER);
+            ClassicUi.button(g, ui, ClassicUi.RETRY_SAVE, "RETRY SAVE", 0x99de91);
+            ClassicUi.button(g, ui, ClassicUi.LEAVE_UNSAVED, "LEAVE UNSAVED", 0xffba83);
+            return;
+        }
         if (classicGameOver != null) {
             float fade = Math.min(1f, Math.max(0f, (overT - 0.4f) / 0.3f));
             g.drawTint(assets.white(), 0, 0, 640, 960, 0.5f * fade, 0f, 0f, 0f);
@@ -1698,6 +1978,10 @@ public class PandoraScene extends Scene {
             String points = Integer.toString(result.score());
             drawNumberLeft(g, scoreFont, points, 320 - measure(scoreFont, points, 1.05f) / 2f,
                     520, 1.05f, fade);
+            if (overT >= 0.8f && saving.getNow(false)) {
+                String caption = (newBest ? "NEW BEST   " : "") + "MAX COMBO  x" + result.maxCombo();
+                assets.ui().centered(g, caption, 320, 610, 25, 0xffdf80);
+            }
             if (overT >= 0.8f && !saving.getNow(false)) {
                 String status = saving.isDone() ? "Save failed. Tap Restart to retry." : "Saving result...";
                 assets.ui().centered(g, status, 320, 620, 20, Ui.PAPER);
@@ -1712,14 +1996,204 @@ public class PandoraScene extends Scene {
 
     @Override
     Scene onBack() {
-        if (state == OVER) return saving.isDone() ? new MenuScene() : this;
+        if (state == OVER) {
+            if (!saving.isDone()) return this;
+            if (!classic || saving.getNow(false)) return new MenuScene();
+            confirmingDiscard = !confirmingDiscard;
+            return this;
+        }
+        if (restartPending()) return this;
+        if (showHelp || confirmingRestart) {
+            confirmingRestart = false;
+            restartRequested = false;
+            showHelp = false;
+            return this;
+        }
         if (closing) return this;
         setPaused(state == PLAY);
         return this;
     }
 
+    // Points are awarded before PH_CLEAR. Save the compacted board with its new powers,
+    // so resuming mid-animation can never award the same group twice.
+    private ClassicSave snapshotClassic() {
+        int[][] board = new int[columns][rows];
+        ClassicSave.Throw[] moves = new ClassicSave.Throw[queuedThrows.size()];
+        for (int x = 0; x < columns; x++) {
+            java.util.Arrays.fill(board[x], BoardRules.EMPTY);
+            int write = rows - 1;
+            for (int y = rows - 1; y >= 0; y--) {
+                Bird bird = grid[x][y];
+                if (bird == null) continue;
+                int value = bird.val;
+                if (bird.dying) {
+                    value = BoardRules.EMPTY;
+                    for (PowerSpawn spawn : pendingPowers) {
+                        if (at(spawn.cell(), x, y)) value = spawn.tile();
+                    }
+                    if (value == BoardRules.EMPTY) continue;
+                }
+                if (bird.targetColumn >= 0) {
+                    moves[queuedThrows.indexOf(bird)] = new ClassicSave.Throw(x, write, bird.targetColumn);
+                }
+                board[x][write--] = value;
+            }
+        }
+        float remaining = Math.min(ClassicRules.COMBO_SECONDS, Math.max(0, comboDeadline - mTime));
+        return new ClassicSave(board, previewColors.clone(), classicLevel, levelCleared, score, popBirds,
+                maxCombo, chain, elapsed, remaining, dropTimer, refillTimer,
+                consecutiveRefills, dangerPending ? dangerTimer : 0, phase != PH_IDLE,
+                matchPending ? matchGrace : 0, matchPendingTotal, java.util.Arrays.asList(moves),
+                nextRowSeed, playedClear);
+    }
+
+    private void restoreClassic(ClassicSave save) {
+        learningClassic = false;
+        for (int x = 0; x < columns; x++) {
+            for (int y = 0; y < rows; y++) {
+                int value = save.board()[x][y];
+                grid[x][y] = value == BoardRules.EMPTY ? null : newBird(value, x, y);
+            }
+        }
+        classicLevel = save.level();
+        levelText = Integer.toString(classicLevel);
+        playedClear = save.playedClear();
+        nextRowSeed = save.nextRowSeed();
+        levelCleared = save.progress();
+        score = save.score();
+        popBirds = save.removed();
+        maxCombo = save.maxCombo();
+        chain = save.chain();
+        elapsed = save.elapsed();
+        comboDeadline = mTime + save.comboRemaining();
+        previewColors = save.preview();
+        previewReady = classicLevel >= 2;
+        dropTimer = save.dropTimer();
+        refillTimer = save.refillTimer();
+        consecutiveRefills = save.refills();
+        space = columns * rows - totalBirds();
+        dangerTimer = save.rescue();
+        dangerPending = dangerTimer > 0;
+        bannerTime = 0;
+        phase = save.resolving() ? PH_FALL : PH_IDLE;
+        if (save.grace() > 0) {
+            beginMatchGrace();
+            chain = save.chain();
+            matchGrace = save.grace();
+            matchPendingTotal = save.pendingTime();
+        }
+        for (ClassicSave.Throw move : save.throwsInFlight()) {
+            Bird bird = grid[move.x()][move.y()];
+            bird.targetColumn = move.target();
+            queuedThrows.add(bird);
+        }
+        if (!queuedThrows.isEmpty()) planThrows();
+        state = PAUSED;
+        Audio.setPaused(true);
+    }
+
+    private boolean restartPending() {
+        return restartRequested && (!checkpoint.isDone() || checkpoint.getNow(false));
+    }
+
+    private void drawClassicPause(Gfx g) {
+        Ui ui = assets.ui();
+        ClassicUi.panel(g, ui);
+        if (showHelp) {
+            ui.centered(g, "HOW TO PLAY", 320, 219, 40, 0xffdf80);
+            ui.centered(g, "Lift a bird beside a gap.", 320, 275, 25, Ui.PAPER);
+            ui.centered(g, "Drop it onto another stack.", 320, 309, 25, Ui.PAPER);
+            ui.centered(g, "Join 3 of the same color.", 320, 350, 25, Ui.PAPER);
+            ui.centered(g, "Add more while they shake!", 320, 384, 25, Ui.PAPER);
+            for (int i = 0; i < 4; i++) {
+                float x = 146 + i * 116;
+                drawPowerBird(g, i, i + 1, x, 466, 0.92f, 1f);
+                ui.centered(g, (i + 4) + "+", x, 515, 24, 0xffdf80);
+            }
+            ui.centered(g, "Match powers by color.", 320, 547, 25, Ui.PAPER);
+            ui.centered(g, "Bright previews drop next.", 320, 592, 25, Ui.PAPER);
+            ui.centered(g, "Keep " + ClassicRules.SAFE_SPACES + " spaces free.", 320, 627, 25, 0xffdf80);
+            ClassicUi.button(g, ui, ClassicUi.EXIT, "BACK", 0xffce77);
+        } else if (confirmingRestart) {
+            ui.centered(g, "START OVER?", 320, 266, 42, 0xffdf80);
+            if (restartPending()) {
+                ui.centered(g, "Starting new game...", 320, 355, 27, Ui.PAPER);
+                return;
+            }
+            ui.centered(g, restartRequested ? "Could not clear save." : "This run will be lost.",
+                    320, 355, 27, Ui.PAPER);
+            ClassicUi.button(g, ui, ClassicUi.HELP, "KEEP PLAYING", 0x99de91);
+            ClassicUi.button(g, ui, ClassicUi.RESTART, restartRequested ? "RETRY NEW GAME" : "NEW GAME", 0xffba83);
+        } else {
+            ui.centered(g, "PAUSED", 320, 222, 46, 0xffdf80);
+            ui.centered(g, "LEVEL " + classicLevel + "    SCORE " + score, 320, 282, 25, Ui.PAPER);
+            ClassicUi.button(g, ui, ClassicUi.RESUME, "RESUME", 0x99de91);
+            ClassicUi.button(g, ui, ClassicUi.HELP, "HOW TO PLAY", 0x9ddaff);
+            ClassicUi.button(g, ui, ClassicUi.SOUND, store.current().sound() ? "SOUND ON" : "SOUND OFF", 0x9ddaff);
+            ClassicUi.button(g, ui, ClassicUi.RESTART, "RESTART", 0xffba83);
+            String label = checkpoint == null || checkpoint.getNow(false) ? "SAVE & QUIT"
+                    : checkpoint.isDone() ? "SAVE FAILED - RETRY" : "SAVING...";
+            ClassicUi.button(g, ui, ClassicUi.EXIT, label, 0xffce77);
+        }
+    }
+
+    private Scene classicPauseTouch(int action, float x, float y) {
+        if (showHelp) {
+            if (tap(action, x, y, ClassicUi.EXIT) == 0) showHelp = false;
+            return null;
+        }
+        if (confirmingRestart) {
+            if (restartPending()) return null;
+            int choice = tap(action, x, y, ClassicUi.HELP, ClassicUi.RESTART);
+            if (choice == 0) {
+                confirmingRestart = false;
+                restartRequested = false;
+            }
+            if (choice == 1) {
+                checkpoint = store.saveClassic(null);
+                restartRequested = true;
+                pauseAfterRestart = false;
+            }
+            return null;
+        }
+        int button = tap(action, x, y, ClassicUi.RESUME, ClassicUi.HELP,
+                ClassicUi.SOUND, ClassicUi.RESTART, ClassicUi.EXIT);
+        if (button < 0) return null;
+        Audio.sfx("buttonclick.ogg");
+        switch (button) {
+            case 0 -> setPaused(false);
+            case 1 -> showHelp = true;
+            case 2 -> {
+                if (soundChange == null) soundChange = store.toggleSound();
+            }
+            case 3 -> confirmingRestart = true;
+            case 4 -> {
+                if (checkpoint == null || checkpoint.getNow(false)) return new MenuScene();
+                if (checkpoint.isDone()) checkpoint = store.saveClassic(snapshotClassic());
+            }
+        }
+        return null;
+    }
+
+    @Override
+    boolean samplesDrag() { return classic; }
+
+    @Override
+    void suspend() {
+        if (!classic) return;
+        if (restartPending()) pauseAfterRestart = true;
+        else if (state == PLAY) setPaused(true);
+        else if (state == PAUSED && !restartRequested && checkpoint != null
+                && checkpoint.isDone() && !checkpoint.getNow(false)) {
+            checkpoint = store.saveClassic(snapshotClassic());
+        }
+    }
+
     private void setPaused(boolean paused) {
-        if (paused) cancelSelection();
+        if (paused) {
+            cancelSelection();
+            if (classic) checkpoint = store.saveClassic(snapshotClassic());
+        }
         Audio.setPaused(paused);
         state = paused ? PAUSED : PLAY;
     }
@@ -1732,18 +2206,32 @@ public class PandoraScene extends Scene {
             return null;
         }
         if (state == OVER) {
+            if (confirmingDiscard) {
+                int choice = tap(action, x, y, ClassicUi.RETRY_SAVE, ClassicUi.LEAVE_UNSAVED);
+                if (choice == 1) return new MenuScene();
+                if (choice == 0) {
+                    confirmingDiscard = false;
+                    saving = store.settle(result);
+                }
+                return null;
+            }
             if (overT < 0.8f || !saving.isDone()) return null;
             int button = classicGameOver != null
                     ? tap(action, x, y, CLASSIC_RESULT_QUIT, CLASSIC_RESULT_RESTART)
                     : tap(action, x, y, Ui.LEFT, Ui.RIGHT);
             if (button < 0) return null;
             Audio.sfx("buttonclick.ogg");
-            if (button == 0) return new MenuScene();
+            if (button == 0) {
+                if (!classic || saving.getNow(false)) return new MenuScene();
+                confirmingDiscard = true;
+                return null;
+            }
             if (saving.getNow(false)) reset();
             else saving = store.settle(result);
             return null;
         }
         if (state == PAUSED) {
+            if (classic) return classicPauseTouch(action, x, y);
             int button = pausePanel != null
                     ? tap(action, x, y, LEGACY_RESUME, LEGACY_RESTART, LEGACY_QUIT)
                     : tap(action, x, y, GameplayUi.RESUME, GameplayUi.RESTART, GameplayUi.MENU);
@@ -1756,7 +2244,7 @@ public class PandoraScene extends Scene {
         }
         if (closing) return null;
 
-        if (tap(action, x, y, GameplayUi.PAUSE) == 0) {
+        if (action != MotionEvent.ACTION_MOVE && tap(action, x, y, GameplayUi.PAUSE) == 0) {
             Audio.sfx("pausebuttonclick.ogg");
             setPaused(true);
             return null;
@@ -1765,14 +2253,28 @@ public class PandoraScene extends Scene {
         int gx = cellX(x), gy = cellY(y);
         if (action == MotionEvent.ACTION_DOWN) {
             cancelSelection();
-            if (!valid(gx, gy) || grid[gx][gy] == null) return null;
-            Bird picked = grid[gx][gy];
-            if (picked.dying) return null;
+            if (!classic && !valid(gx, gy)) return null;
+            Bird picked = classic ? visibleBirdAt(x, y) : grid[gx][gy];
+            if (picked == null || picked.dying) return null;
+            gx = picked.gx;
+            gy = picked.gy;
             if (BoardRules.colorOf(picked.val) < 0) return null;
-            if (!pickable(gx, gy)) return null;
+            if (!pickable(gx, gy)) {
+                if (classic) {
+                    picked.flash = 0.8f;
+                    blockedTipTime = 1.6f;
+                    Audio.sfx("Bird_bounce.ogg");
+                }
+                return null;
+            }
+            downX = x;
+            downY = y;
             idleTime = 0;
-            hintMove = null;
-            hintTimer = 0;
+            blockedTipTime = 0;
+            if (!classic || hintMove == null || !at(hintMove.from(), gx, gy)) {
+                hintMove = null;
+                hintTimer = 0;
+            }
             selX = gx;
             selY = gy;
             held = picked;
@@ -1782,27 +2284,35 @@ public class PandoraScene extends Scene {
         } else if (action == MotionEvent.ACTION_MOVE && selX >= 0) {
             dragX = x;
             dragY = y;
-            dragging = Math.abs(x - cellCx(selX)) > 10 || Math.abs(y - cellCy(selY)) > 10;
-            int tgt = cellX(x);
-            if (canThrowTo(tgt)) {
-                hoverX = tgt;
-                hoverY = rows - 1 - colHeight(tgt);
-            } else {
-                hoverX = -1;
-                hoverY = -1;
-            }
+            dragging = classic ? dragging || Math.abs(x - downX) > 8 || Math.abs(y - downY) > 8
+                    : Math.abs(x - cellCx(selX)) > 10 || Math.abs(y - cellCy(selY)) > 10;
+            previewThrow(throwColumn(x));
         } else if (action == MotionEvent.ACTION_UP && selX >= 0) {
-            int tgt = cellX(x);
-            if (dragging && canThrowTo(tgt)) {
+            int tgt = throwColumn(x);
+            if (classic && Math.abs(x - downX) > 8) dragging = true;
+            if (dragging && throwLanding(tgt) >= 0) {
                 if (busy()) {
-                    pendingSrc = selX;
-                    pendingTgt = tgt;
-                    pendingBird = grid[selX][selY];
-                    throwFromX = dragX;
-                    throwFromY = dragY;
+                    if (classic) {
+                        launchBird(held, x, y);
+                        held.targetColumn = tgt;
+                        queuedThrows.add(held);
+                        planThrows();
+                        cancelSelection();
+                    } else {
+                        pendingSrc = selX;
+                        pendingTgt = tgt;
+                        pendingBird = grid[selX][selY];
+                        throwFromX = dragX;
+                        throwFromY = dragY;
+                    }
                     return null;
                 }
-                applyThrow(selX, selY, tgt, dragX, dragY);
+                launchBird(held, classic ? x : dragX, classic ? y : dragY);
+                applyThrow(selX, selY, tgt);
+            } else if (classic && dragging && held != null) {
+                launchBird(held, x, y);
+                held.vy = 0;
+                Audio.sfx("Bird_bounce.ogg");
             }
             cancelSelection();
         }
@@ -1810,52 +2320,151 @@ public class PandoraScene extends Scene {
     }
 
     private boolean pickable(int x, int y) {
-        return BoardRules.canPick(boardView(), x, y);
+        int[][] view = boardView();
+        if (!classic) return BoardRules.canPick(view, x, y);
+        for (int i = 0; i < queuedThrows.size(); i++) {
+            Bird bird = queuedThrows.get(i);
+            view[bird.gx][bird.gy] = BoardRules.EMPTY;
+        }
+        return ClassicRules.canLift(view, x, y);
     }
 
     /** Tiles as the player sees them: birds already flying out of a clear no longer block a grab. */
     private int[][] boardView() {
-        return BoardRules.read(columns, rows, (x, y) -> {
-            Bird bird = grid[x][y];
-            return bird == null || bird.dying ? BoardRules.EMPTY : bird.val;
-        });
+        for (int x = 0; x < columns; x++) {
+            for (int y = 0; y < rows; y++) {
+                Bird bird = grid[x][y];
+                scratch[x][y] = bird == null || bird.dying ? BoardRules.EMPTY : bird.val;
+            }
+        }
+        return scratch;
     }
 
-    private int topIndex(int x) {
-        if (!valid(x, 0)) return -1;
-        for (int y = 0; y < rows; y++) if (grid[x][y] != null) return y;
-        return -1;
+    private Bird visibleBirdAt(float x, float y) {
+        // Logical cells move immediately. During flight the player still sees the old position.
+        Bird nearest = null;
+        float best = Float.POSITIVE_INFINITY;
+        for (Bird[] column : grid) {
+            for (Bird b : column) {
+                if (b == null || b.dying || b.targetColumn >= 0) continue;
+                float dx = b.x - x, dy = b.y - y;
+                if (Math.abs(dx) > cellW * 0.5f || Math.abs(dy) > cellH * 0.5f) continue;
+                float distance = dx * dx + dy * dy;
+                if (distance < best) {
+                    best = distance;
+                    nearest = b;
+                }
+            }
+        }
+        return nearest;
     }
 
-    private boolean canThrowTo(int tgt) {
-        if (!valid(tgt, 0) || tgt == selX) return false;
-        return colHeight(tgt) < rows;
+    private int throwColumn(float x) {
+        int target = cellX(x);
+        if (classic && hoverX >= 0 && valid(target, 0) && target != selX
+                && Math.abs(x - cellCx(hoverX)) < cellW * 0.58f) return hoverX;
+        return target;
     }
 
-    private void applyThrow(int src, int srcY, int tgt, float fromX, float fromY) {
-        if (!valid(src, srcY) || !valid(tgt, 0) || tgt == src) return;
-        Bird bird = grid[src][srcY];
-        if (bird == null || bird.dying) return;
-        int height = colHeight(tgt);
-        if (height >= rows) return;
-        int landing = rows - 1 - height;
-        grid[src][srcY] = null;
-        compactColumn(src);
-        grid[tgt][landing] = bird;
-        bird.gx = tgt;
-        bird.gy = landing;
-        // Start the flight where the finger let go, not back at the bird's old cell.
+    private void previewThrow(int target) {
+        hoverY = throwLanding(target);
+        hoverX = hoverY >= 0 ? target : -1;
+    }
+
+    private int throwLanding(int target) {
+        if (!valid(target, 0) || target == selX) return -1;
+        return queuedThrows.isEmpty() ? landingAfterClear(target) : freeRow[target];
+    }
+
+    private void planThrows() {
+        for (int x = 0; x < columns; x++) freeRow[x] = landingAfterClear(x);
+        // Reserve in release order. A cascade can consume a source or replace it with a power.
+        for (int i = 0; i < queuedThrows.size();) {
+            Bird bird = queuedThrows.get(i);
+            if (bird.dying || freeRow[bird.targetColumn] < 0) {
+                bird.targetColumn = -1;
+                queuedThrows.remove(i);
+            } else {
+                freeRow[bird.gx]++;
+                freeRow[bird.targetColumn]--;
+                i++;
+            }
+        }
+        // A later grab from below an earlier throw lowers its final landing.
+        for (int i = queuedThrows.size() - 1; i >= 0; i--) {
+            Bird bird = queuedThrows.get(i);
+            bird.targetRow = ++freeRow[bird.targetColumn];
+        }
+        for (int i = 0; i < queuedThrows.size(); i++) freeRow[queuedThrows.get(i).targetColumn]--;
+    }
+
+    private void commitThrows() {
+        for (int i = 0; i < queuedThrows.size(); i++) {
+            Bird bird = queuedThrows.get(i);
+            moveBird(bird, bird.targetColumn);
+            bird.targetColumn = -1;
+        }
+        queuedThrows.clear();
+        resyncHeld();
+        finishThrow();
+    }
+
+    private int landingAfterClear(int target) {
+        if (!classic || phase != PH_CLEAR) return rows - 1 - colHeight(target);
+
+        // Queued throws land after compaction. Each new power keeps one cleared cell.
+        int landing = rows - 1;
+        for (Bird b : grid[target]) if (b != null && !b.dying) landing--;
+        for (int i = 0; i < pendingPowers.size(); i++) {
+            if (pendingPowers.get(i).cell().x() == target) landing--;
+        }
+        return landing;
+    }
+
+    // Preserve an off-center grip for the first part of a drag without adding input lag.
+    private float gripWeight(float x, float y) {
+        float distance = Math.max(Math.abs(x - downX), Math.abs(y - downY));
+        return Math.max(0f, 1f - distance / cellW);
+    }
+
+    private void launchBird(Bird bird, float fromX, float fromY) {
+        if (classic) {
+            float weight = gripWeight(fromX, fromY);
+            fromX += (bird.x - downX) * weight;
+            fromY += (bird.y - downY + DRAG_LIFT) * weight - DRAG_LIFT;
+        }
         bird.x = fromX;
         bird.y = fromY;
         bird.vx = 0f;
         bird.vy = -80f;
+        bird.impact = 0;
+    }
+
+    private void applyThrow(int src, int srcY, int tgt) {
+        if (!valid(src, srcY) || !valid(tgt, 0) || tgt == src) return;
+        Bird bird = grid[src][srcY];
+        if (bird == null || bird.dying) return;
+        if (colHeight(tgt) >= rows) return;
+        moveBird(bird, tgt);
+        finishThrow();
+    }
+
+    private void moveBird(Bird bird, int tgt) {
+        int src = bird.gx;
+        int landing = rows - 1 - colHeight(tgt);
+        grid[src][bird.gy] = null;
+        compactColumn(src);
+        grid[tgt][landing] = bird;
+        bird.gx = tgt;
+        bird.gy = landing;
+    }
+
+    private void finishThrow() {
         Audio.sfx("Bird_add.ogg");
-        StringBuilder dump = new StringBuilder();
-        for (int y = 0; y < rows; y++) {
-            Bird bb = grid[tgt][y];
-            if (bb != null) dump.append(y).append(':').append(bb.val).append(' ');
+        if (classic) {
+            incomingMask = -1;
+            consecutiveRefills = 0;
         }
-        Log.i("BirzzleMove", "throw " + src + " -> " + tgt + " h=" + height + " col=" + dump);
         if (hasMatch()) beginMatchGrace();
         else cancelMatchGrace();
     }
@@ -1872,10 +2481,15 @@ public class PandoraScene extends Scene {
         if (y < 0) return;
         Bird bird = grid[src][y];
         if (bird == null || bird.dying) return;
-        applyThrow(src, y, tgt, throwFromX, throwFromY);
+        launchBird(bird, throwFromX, throwFromY);
+        applyThrow(src, y, tgt);
     }
 
     private void cancelSelection() {
+        if (classic && selX >= 0) {
+            hintMove = null;
+            hintTimer = 0;
+        }
         selX = selY = hoverX = hoverY = -1;
         held = null;
         dragging = false;
@@ -1906,15 +2520,6 @@ public class PandoraScene extends Scene {
             write--;
         }
         for (int y = write; y >= 0; y--) grid[x][y] = null;
-    }
-
-    private void doSwap(int x1, int y1, int x2, int y2) {
-        Bird a = grid[x1][y1];
-        Bird b = grid[x2][y2];
-        grid[x1][y1] = b;
-        grid[x2][y2] = a;
-        if (a != null) { a.gx = x2; a.gy = y2; }
-        if (b != null) { b.gx = x1; b.gy = y1; }
     }
 
     private int colorAt(int x, int y) {
@@ -1995,11 +2600,12 @@ public class PandoraScene extends Scene {
     }
 
     private int[][] tiles() {
-        return BoardRules.read(columns, rows, this::colorAt);
+        return classic ? boardView() : BoardRules.read(columns, rows, this::colorAt);
     }
 
     private BoardRules.Move findHintMove() {
         int[][] base = boardView();
+        if (classic) return ClassicRules.hint(base, true);
         for (int sx = 0; sx < columns; sx++) {
             for (int sy = 0; sy < rows; sy++) {
                 int value = base[sx][sy];
@@ -2033,16 +2639,8 @@ public class PandoraScene extends Scene {
         return result;
     }
 
-    private int birdCount() {
-        int count = 0;
-        for (int x = 0; x < columns; x++) {
-            for (int y = 0; y < rows; y++) if (grid[x][y] != null) count++;
-        }
-        return count;
-    }
-
     private boolean hasMatch() {
-        return !BoardRules.matches(tiles()).isEmpty();
+        return classic ? ClassicRules.hasMatch(boardView()) : !BoardRules.matches(tiles()).isEmpty();
     }
 
     private void endGame() {
@@ -2051,9 +2649,13 @@ public class PandoraScene extends Scene {
         overT = 0f;
         cancelSelection();
         tap(MotionEvent.ACTION_CANCEL, 0, 0);
-        int level = mode == GameMode.FROST ? objective.wave() : classic ? classicLevel() : collection.level();
+        int level = mode == GameMode.FROST ? objective.wave() : classic ? classicLevel : collection.level();
         result = new RunResult(runId, mode, score, level, maxCombo, collection.collected(),
                 collection.coins(), popBirds, (int) elapsed, objective.won());
+        if (classic) {
+            List<Integer> previous = store.current().scores(mode);
+            newBest = score > 0 && (previous.isEmpty() || score > previous.get(0));
+        }
         saving = store.settle(result);
         Audio.sfx("event_alert.ogg");
         Audio.setPaused(true);

@@ -7,6 +7,7 @@ import android.view.MotionEvent;
 public class GameView extends GLSurfaceView {
     private final GameRenderer mRenderer;
     private int pointer = -1;
+    private DragSample drag;
 
     public GameView(Context context) {
         super(context);
@@ -25,6 +26,7 @@ public class GameView extends GLSurfaceView {
         final int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
             pointer = -1;
+            drag = null;
             queueEvent(() -> mRenderer.onTouch(MotionEvent.ACTION_CANCEL, 0, 0));
             return true;
         }
@@ -33,14 +35,29 @@ public class GameView extends GLSurfaceView {
         int index = event.findPointerIndex(pointer);
         if (index < 0) return true;
         float x = event.getX(index), y = event.getY(index);
+        if (action == MotionEvent.ACTION_DOWN && mRenderer.samplesDrag()) {
+            requestUnbufferedDispatch(event);
+            DragSample gesture = new DragSample();
+            drag = gesture;
+            queueEvent(() -> mRenderer.startDrag(gesture, x, y));
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE && drag != null) {
+            drag.offer(x, y);
+            return true;
+        }
         queueEvent(() -> mRenderer.onTouch(action, x, y));
-        if (action == MotionEvent.ACTION_UP) pointer = -1;
+        if (action == MotionEvent.ACTION_UP) {
+            pointer = -1;
+            drag = null;
+        }
         return true;
     }
 
     @Override
     public void onPause() {
         pointer = -1;
+        drag = null;
         queueEvent(mRenderer::suspendInput);
         super.onPause();
     }
@@ -53,6 +70,7 @@ public class GameView extends GLSurfaceView {
 
     void navigateBack(Runnable onMenuBack) {
         pointer = -1;
+        drag = null;
         queueEvent(() -> {
             if (!mRenderer.onBack()) post(onMenuBack);
         });

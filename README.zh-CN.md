@@ -98,7 +98,7 @@ BIRZZLE_APK=/path/to/Birzzle_2.21_APKPure.apk ./gradlew assembleDebug
 app/src/main/java/com/birzzle/remake/
 ├─ MainActivity.java     Activity + 全屏 GLSurfaceView
 ├─ GameView.java         触摸桥接
-├─ GameRenderer.java     场景与 GL 生命周期、640×960 视口、60fps 上限
+├─ GameRenderer.java     场景与 GL 生命周期、640×960 视口
 ├─ Gfx.java              GLES2 精灵绘制（tint/翻转/XY 缩放/加法混合）
 ├─ PlistAtlas.java       cocos2d plist 解析 + 图集纹理上传
 ├─ Textures.java         独立 PNG 加载、1×1 白纹理
@@ -107,6 +107,8 @@ app/src/main/java/com/birzzle/remake/
 ├─ Scene.java            enter / update / draw / onTouch
 ├─ MenuScene.java        主菜单
 ├─ BoardRules.java       可测试的棋盘规则、提示与道具效果
+├─ ClassicRules.java     Classic 开局、投掷提示、难度与计分
+├─ ClassicSave.java      Classic 暂停存档和恢复
 ├─ PandoraScene.java     共享对局场景与动画
 ├─ ProfileScene.java     设置、排行与原版样式 Options
 └─ Audio.java            MediaPlayer BGM + SoundPool 音效
@@ -119,7 +121,7 @@ docs/screenshots/              README 用图
 
 棋盘不是 `int[][]`，而是 `Bird[][]` 对象。每只鸟同时持有**逻辑格**（`gx, gy`）和**独立的视觉位置**
 （`x, y`），每帧用弹簧把视觉位置拉向逻辑格（K=720、D=26、1/120s 子步、限速 880px/s）。
-所以下落、升行、交换、无效交换回弹共用同一条动画路径，永远不会瞬移。
+下落、升行、投掷和无效投掷回弹共用同一条动画路径。
 
 消除是一个小状态机：`PH_CLEAR`（0.15s 放大 + 加法白闪）→ 列内压实 → `PH_FALL`（落稳后推进，等待 0.20–0.36s）
 → 判定下一层连锁。
@@ -135,7 +137,7 @@ docs/screenshots/              README 用图
 
 ## Roadmap
 
-1. **玩法基线** 已统一四向相邻交换、提示和死局规则，活动暂停与 GL 重建保留当前场景。CI 运行棋盘回归、lint 和调试构建。
+1. **Classic** 从棋盘内有空隙的一侧抓取小鸟，拖到其他列上方。首次上榜前新开一局，跟着星星拖动发光的小鸟，按住时星星会停在建议落点。三只同色相连后，趁抖动追加同色鸟可以生成道具。暂停菜单提供玩法帮助和保存退出，重新进入 Classic 可继续上局。
 2. **Pandora** 已接通六格收集，每集满一轮升一级。每枚字母 1 金币，每轮再奖 5 金币，结果保存后可重开或回菜单。
 3. **模式及特殊棋子** Frost Waves 用 90 秒清完三波冰层。Canopy 用 90 秒消除至少 45 枚棋子且覆盖至少 5 种颜色。4、5、6、7 枚以上的连通组分别生成火鸟、横扫、棱镜和涡流。Canopy 荆棘可由相邻消除或范围效果移除。
 4. **外围与表现** 已接入本地金币、分模式排行、音效与震动开关（持久化）和原版素材风格的 OPTIONS（SETTINGS / ABOUT）。登录、SNS、内购与主题商店已移除。Pandora 有独立结算页，消除加入白色放射粒子。
@@ -143,9 +145,8 @@ docs/screenshots/              README 用图
 
 ## 和原版的已知差异
 
-- Classic 已按实机拟合：**7 列 × 9 行**、格宽 74.5、起手 4 行；静置不升行，改为**每 4000 分升一行**。
-  原版静置 3 分钟棋盘不动，同局 4200 分左右涨了 1 行，顶部蓝条约 26%，因此 LEVEL 进度按 16000 分一格拟合。
-- 死局时先顶一行新鸟，顶两次仍无解才带动画重排；原版似乎根本不做重排。
+- Classic 使用 **7 列 × 9 行**，开局 4 行、4 种颜色。消除组数推进等级。低密度时从底部补行，二级起显示预告行。棋盘稳定后，亮起的小鸟会在倒计时结束时落下，暗色小鸟本轮跳过。
+- 单列到顶仍能继续操作。整盘剩余 5 格或更少时进入 4 秒救场，红色提示显示还需腾出的格数和剩余秒数。空位达到 6 格即可解除。数值是本项目的试调方案，见 [ADR 0011](docs/adr/0011-classic-play.md)。
 - Pandora 仍是本项目的 6×6 计时玩法，尚未改成原版的 6×8 + 金币结算页。
 - 新增挑战、字母进度、道具效果和排行榜使用本项目的独立设计；登录和内购不再实现。
 

@@ -1,6 +1,6 @@
 # 0010 — Classic parity pass and original-style options
 
-- **Status:** Accepted
+- **Status:** Classic tuning, saves and feedback superseded by [0011](0011-classic-play.md)
 - **Date:** 2026-12-06
 
 ## Context
