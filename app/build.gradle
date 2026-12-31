@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
 // Pulls the original artwork/audio out of the official APK at build time, so this repository
 // only contains source code. See gradle/birzzle-assets.gradle.
 apply from: rootProject.file('gradle/birzzle-assets.gradle')

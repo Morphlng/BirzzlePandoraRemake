@@ -158,6 +158,20 @@ public class Gfx {
         draw(r, cx - w / 2f, cy - h / 2f, w, h, alpha);
     }
 
+    void rotated(Region r, float cx, float cy, float w, float h, float angle,
+                 float alpha, float red, float green, float blue) {
+        if (r == null || alpha <= 0f) return;
+        if (mTex != r.texture || sprites == CAPACITY) flush();
+        mTex = r.texture;
+        float c = (float) Math.cos(angle) * 0.5f, s = (float) Math.sin(angle) * 0.5f;
+        float ax = w * c, ay = w * s, bx = -h * s, by = h * c;
+        put(cx - ax - bx, cy - ay - by, r.u0, r.v0, red, green, blue, alpha);
+        put(cx + ax - bx, cy + ay - by, r.u1, r.v0, red, green, blue, alpha);
+        put(cx - ax + bx, cy - ay + by, r.u0, r.v1, red, green, blue, alpha);
+        put(cx + ax + bx, cy + ay + by, r.u1, r.v1, red, green, blue, alpha);
+        sprites++;
+    }
+
     private void put(float x, float y, float u, float v, float r, float g, float b, float a) {
         int i = cursor;
         vertices[i] = x;

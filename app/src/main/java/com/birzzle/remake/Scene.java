@@ -6,6 +6,7 @@ public abstract class Scene {
     protected Assets assets;
     protected GameStore store;
     private Ui.Box pressed;
+    private boolean inside;
 
     void enter(Assets assets, GameStore store) {
         this.store = store;
@@ -29,14 +30,22 @@ public abstract class Scene {
 
     boolean samplesDrag() { return false; }
 
+    boolean needsFrames() { return true; }
+
+    final boolean pressed(Ui.Box box) {
+        return inside && box.equals(pressed);
+    }
+
     Scene onBack() {
         return null;
     }
 
     final int tap(int action, float x, float y, Ui.Box... buttons) {
         if (action == MotionEvent.ACTION_CANCEL) pressed = null;
+        if (action == MotionEvent.ACTION_MOVE && pressed != null) inside = pressed.hits(x, y);
         if (action == MotionEvent.ACTION_DOWN) {
             pressed = null;
+            inside = true;
             for (Ui.Box button : buttons) {
                 if (!button.hits(x, y)) continue;
                 pressed = button;

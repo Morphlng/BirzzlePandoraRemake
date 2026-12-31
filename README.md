@@ -65,7 +65,9 @@ wrapper, and the SDK location is picked up from `ANDROID_HOME` / `ANDROID_SDK_RO
 ### Verification and signing
 
 `./gradlew checkBoardRules lintDebug assembleDebug` runs the board regressions, Android lint and the
-debug build. To sign a release, supply `BIRZZLE_KEYSTORE`, `BIRZZLE_STORE_PASSWORD`,
+debug build. Run `./gradlew check test lintDebug lintRelease assembleDebug assembleRelease` for
+both variants. The JUnit tests also run the menu, Classic scene and board checks in Android Studio.
+To sign a release, supply `BIRZZLE_KEYSTORE`, `BIRZZLE_STORE_PASSWORD`,
 `BIRZZLE_KEY_ALIAS` and `BIRZZLE_KEY_PASSWORD`, then run `./gradlew assembleRelease`.
 Without these variables the release APK is unsigned. CI uploads APKs only when the
 `BIRZZLE_DISTRIBUTABLE_ASSETS` repository variable is `true`. Set it once the assets may be distributed.
@@ -115,7 +117,9 @@ app/src/main/java/com/birzzle/remake/
 ├─ Assets.java           atlas / texture cache
 ├─ Region.java           one sprite frame (uv + original size)
 ├─ Scene.java            enter / update / draw / onTouch
-├─ MenuScene.java        main menu
+├─ MenuScene.java        main menu and tilted button targets
+├─ PauseMenu.java        Classic pause and saved-game controls
+├─ ClassicMotion.java    group counts, level banners and gauge animation
 ├─ BoardRules.java       testable board rules, hints and power effects
 ├─ PandoraScene.java     shared match scene and animations
 ├─ ProfileScene.java     settings, rankings and original-style options
@@ -148,11 +152,12 @@ the `delete-comment` skill. That is a cadence, not a rule (ADR 0001). Open refac
 
 ## Roadmap
 
-1. **Classic** lets you lift a bird beside a gap and throw it onto a different stack. Add to a
-   shaking group before it pops to make a power bird. On a new game before your first
-   Classic ranking, follow the star from the glowing bird. The star marks your destination
-   while you hold the bird. Pause for help or save and quit.
-   Opening Classic again resumes the saved board at the pause screen.
+1. **Classic** lets you lift birds with an empty space directly above, below, left or right.
+   Before your first ranking, drag the glowing bird along the dotted path to the star.
+   The gold frame previews the landing in another column. If a bird is blocked, try one
+   with marked corners. Add to a shaking group before it pops to make a power bird.
+   Pause for help or save and quit. A new game starts immediately. Choose **Continue**
+   on the Saved Game screen to play a saved board.
 2. **Pandora** advances a level after every six-slot collection. Each collected tile awards one
    coin, and each completed set awards five more. The result saves before replaying.
 3. **Modes and special tiles** include Frost Waves (clear three waves of ice in 90 seconds) and

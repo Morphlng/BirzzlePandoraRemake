@@ -15,7 +15,7 @@ public class GameView extends GLSurfaceView {
         setEGLConfigChooser(8, 8, 8, 8, 16, 0);
         GameStore store = GameStore.open(context);
         Audio.init(context, store);
-        mRenderer = new GameRenderer(context, store);
+        mRenderer = new GameRenderer(context, store, this);
         setRenderer(mRenderer);
         setRenderMode(RENDERMODE_CONTINUOUSLY);
         setKeepScreenOn(true);

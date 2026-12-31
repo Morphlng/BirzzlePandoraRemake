@@ -66,13 +66,13 @@ final class BoardRegression {
                 "room is measured across columns");
         int[][] fallback = ClassicRules.opening(new Random(0) {
             @Override public int nextInt(int bound) { return 0; }
-        });
+        }, true);
         check(!ClassicRules.hasMatch(fallback), "bounded fallback rejects an all-one-color opening");
         playHint(fallback, ClassicRules.hint(fallback, false));
         check(ClassicRules.hasMatch(fallback), "forced fallback still offers a scoring throw");
         for (int seed = 0; seed < 1000; seed++) {
             Random random = new Random(seed);
-            int[][] board = ClassicRules.opening(random);
+            int[][] board = ClassicRules.opening(random, false);
             int palette = 0;
             for (int[] column : board) {
                 check(column.length == 9 && column[4] == -1 && column[5] >= 0, "four rows at start");
@@ -161,7 +161,7 @@ final class BoardRegression {
     }
 
     private static void classicSave() {
-        int[][] board = ClassicRules.opening(new Random(14));
+        int[][] board = ClassicRules.opening(new Random(14), false);
         board[3][7] = BoardRules.Power.tileFor(7, 7);
         ClassicSave save = new ClassicSave(board, new int[]{1, 2, 3, 4, 5, 2, 3},
                 3, 19, 14700, 78, 5, 3, 123.25, 1.4f, 2, 0, 1, 0, true, 0, 0, java.util.List.of(new ClassicSave.Throw(1, 5, 3)), 0x12345678abcdef12L, true);

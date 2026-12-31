@@ -11,8 +11,10 @@ and high-level pacing remain unknown.
 
 ## Decision
 
-Classic starts with four colors and allows at most one opening clear of 3–5 birds
-before player input. Candidate boards are checked after compaction. If twelve rolls
+Classic starts with four colors. Before the first ranking, the opening has a scoring
+throw and no automatic clear. For ranked players the first candidate may have up to
+two simultaneous groups of 3–7 birds. Later rolls allow one group of 3–5 birds.
+Candidate boards are checked after compaction. If twelve rolls
 fail, reserve an exposed pair and a donor, then fill around them without triples. A hint
 tries one throw, then a setup throw. The search compacts the donor column and restores both
 columns after every probe. Repeated automatic refills avoid matching the left and upper
@@ -132,18 +134,20 @@ Android process death or guarantee storage recovery on a full device.
 
 ## Opening guidance
 
-New games with no Classic ranking show an interactive hint after 1.4 idle seconds
-in level one. The unused incoming-row area explains pickup, dragging, release
-and extending a match. This stops after the first player match. Resuming a save
-skips these prompts. In all Classic games, grabbing the suggested bird pins the
-star to the destination until the player chooses a column. The rescue countdown
-now sits above row zero to keep top-row birds visible.
+Before the first Classic ranking, the guide appears after 0.12 idle seconds on the
+settled board. A dotted path connects a suggested bird and a stationary star.
+The guide ends at the first player clear. It also runs after loading a level-one
+save with zero points. A blocked pickup briefly marks legal alternatives at any
+level, using the same occupancy and lift checks as touch input.
 
-At 05:00 the offline build and checks passed. Across seeds 0–99 the scene test
-scored on 95 first throws and 5 second throws. It held each suggested pickup for
-190 frames at 60 Hz, beyond the usual three-second hint. The test also checks a
-blocked pickup and suppresses tutorial text for a ranked player. It exercises
-input and cue selection without rendering textures.
+Fresh games start immediately. A restored checkpoint shows Saved Game and waits
+for Continue. Returning from the background keeps play paused for a deliberate
+Resume, so a rescue countdown cannot expire before the player is ready.
+
+The scene tests check 1,000 guided and 1,000 ranked openings separately. Every
+guided opening has a scoring first throw. The tests play through 100 first moves,
+hold the suggested bird for 190 frames at 60 Hz and check that tips retire after
+scoring. They also cover a blocked pickup after ranking and a full destination.
 
 ## Match scans and overlapping powers
 
@@ -289,3 +293,43 @@ queued identities and destination bounds stayed consistent. The final debug buil
 ran three repeated swipe sequences on an API 30 emulator. The 127-timestamp samples
 averaged 59.9–60.2 FPS during play with p95 intervals of 25.2–26.6 ms. Idle samples
 also varied (p95 29.1–29.6 ms). These short runs cannot establish real-device latency.
+
+## Classic animation playtest
+
+The supplied 94.9 s Classic recording runs at 24 fps. The following times are approximate.
+The two Android builds used the same checkpoint and refill seed for each comparison.
+For the opening and vortex tests we transcribed the visible colors and powers. Later refills,
+survivor positions and scores can diverge. The other tests use equivalent events on different
+boards. Restoring a checkpoint skips the introductory title, so a fresh launch was also checked.
+
+| Time in recording | Observation | Test or tuning decision |
+| --- | --- | --- |
+| 3.9–7.0 s | Level title enters, six pink and seven green appear together, both groups burst, then START exits. | Use separate counts and point popups. Check for both survivors in a checkpoint during the merge. |
+| 23.2–24.5 s | A blue five leaves a bird ringed by flame. | Keep the existing downward sweep. Overlapping effects later in the clip do not establish the isolated blast range. |
+| 29.9–34.2 s | The green dark spiral in column 5 pulls birds in. A flash on the right precedes a cross centered on the pink white halo in column 2. | Delay a secondary cross by 2.25 s during a vortex, then display it for 0.84 s. A directly matched prism still fires immediately. A vortex alone creates no cross. |
+| 37.5–38.7 s and 60.7–61.5 s | A pink four leaves a bright rim. Another match involving that bird shows nearby sparks. | Keep the glow on the surviving sprite and emit local particles. Exact blast boundaries remain uncertain. |
+| 76.5–80.1 s | Gauge wraps while level 3 enters. Clears continue through the title and START. | Compare against a level 1 to 2 transition. Animate gauge changes over 180 ms. Allow input during the 2.55 s title and hide it while dragging. |
+
+The simultaneous opening fixture reads `0322011 / 3330101 / 3302111` from top to bottom.
+The linked power fixture reads `0P0---- / 212---S / 3031V13 / 1223120`. Digits 0 through 3
+denote blue, green, orange and pink. P is a pink prism, S a blue sweep, V a green vortex
+and a dash is empty. Both layouts are bottom aligned on a 7 by 9 grid.
+
+Automatic groups of four or more get 740 ms of anticipation before the award. The scene
+records the logical clear once, independently of particle limits and delayed sound cues.
+The reference mix has transients near 4.75 and 5.70 s, 23.50 and 24.45 s, and 30.05,
+30.95 and 33.10 s. These suggest rhythmic accents but cannot isolate individual effects.
+The game uses its own existing cues. The comparison video is silent. Listening tests on
+hardware are still needed.
+
+In the final API 30 emulator comparison, the cross first became visible about 3.2 s
+into the source segment and 4.0 s into the tuned segment. Both clips play at their
+recorded speed. The emulator recorded about 25 frames per second and the renderer
+caps each simulation step at 50 ms. Allow for dropped frames, clock drift and the
+difference between restoring a checkpoint and making a live throw.
+
+With recording off, a 127-timestamp SurfaceView sample during a vortex measured
+49.4 FPS with a 33.9 ms p95 interval. A later sample on the settled board measured
+43.8 FPS and 37.5 ms p95. These samples do not establish a speedup or a stable
+60 FPS on hardware. The offline board checks, debug build, APK signature and
+alignment checks passed. Lint reported zero errors and seven warnings.

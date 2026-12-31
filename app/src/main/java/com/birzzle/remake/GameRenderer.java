@@ -11,6 +11,8 @@ import javax.microedition.khronos.opengles.GL10;
 public class GameRenderer implements GLSurfaceView.Renderer {
     private final Context mContext;
     private final GameStore mStore;
+    private final GLSurfaceView surface;
+    private boolean idle;
     private Gfx mGfx;
     private Assets mAssets;
     private Scene mScene;
@@ -20,7 +22,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private float mScale;
     private int mViewX, mViewY;
 
-    public GameRenderer(Context context, GameStore store) {
+    GameRenderer(Context context, GameStore store, GLSurfaceView surface) {
+        this.surface = surface;
         mContext = context;
         mStore = store;
     }
@@ -48,7 +51,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     @Override
     public void onDrawFrame(GL10 gl) {
         long now = System.nanoTime();
-        double active = mLastNs == 0 ? 0 : (now - mLastNs) / 1_000_000_000.0;
+        double active = idle || mLastNs == 0 ? 0 : (now - mLastNs) / 1_000_000_000.0;
         float dt = (float) Math.min(0.05, active);
         mLastNs = now;
 
@@ -56,9 +59,17 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         if (mScene != null) {
             deliverMove();
             mScene.update(dt, active);
+            // Sample before drawing so a write completing mid-draw gets a final frame.
+            boolean sleep = !mScene.needsFrames();
             mGfx.begin();
             mScene.draw(mGfx);
             mGfx.end();
+            if (sleep != idle) {
+                idle = sleep;
+                surface.setRenderMode(idle ? GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                        : GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+            }
+            samplesDrag = mScene.samplesDrag();
         }
     }
 
@@ -89,6 +100,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         mScene.onTouch(MotionEvent.ACTION_CANCEL, 0, 0);
         Scene next = mScene.onBack();
         if (next != null && next != mScene) switchScene(next);
+        if (idle) surface.requestRender();
         return next != null;
     }
 
@@ -111,6 +123,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             if (next != null && next != mScene) {
                 switchScene(next);
             }
+            if (idle) surface.requestRender();
         }
     }
 }

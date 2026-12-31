@@ -65,10 +65,19 @@ final class Audio {
     }
 
     static void sfx(String name) {
+        playEffect(name, 0.75f, 1f);
+    }
+
+    static void clearSound(int chain) {
+        // Reuse the existing chirp, with one small pitch step per chain.
+        playEffect("Bird_remove.ogg", 0.74f, 1f + Math.min(5, Math.max(0, chain - 1)) * 0.045f);
+    }
+
+    private static void playEffect(String name, float volume, float rate) {
         dispatch(audio -> {
             Integer sample = audio.samples.get(name);
             if (audio.foreground && audio.store.current().effects() && audio.readySamples.contains(sample)) {
-                audio.pool.play(sample, 0.75f, 0.75f, 1, 0, 1f);
+                audio.pool.play(sample, volume, volume, 1, 0, rate);
             }
         });
     }

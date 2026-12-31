@@ -81,7 +81,7 @@ final class ClassicRules {
         return mask;
     }
 
-    static int[][] opening(Random random) {
+    static int[][] opening(Random random, boolean guided) {
         int[][] board = new int[WIDTH][HEIGHT];
         int[][] settled = new int[WIDTH][HEIGHT];
         for (int attempt = 0; attempt < 12; attempt++) {
@@ -90,8 +90,11 @@ final class ClassicRules {
                 for (int y = HEIGHT - 4; y < HEIGHT; y++) column[y] = nextColor(random, 1);
             }
             var groups = BoardRules.matches(board);
-            if (groups.size() == 1 && groups.get(0).size() <= 5
-                    && playableAfterClear(board, groups.get(0), settled)) return board;
+            // Let the player cause the first pop. With four even rows, a scoring
+            // throw must make its match where the bird lands.
+            // Accept a naturally rolled big opener once. Later rolls still favor a quick start.
+            if (!guided && !groups.isEmpty() && groups.size() <= (attempt == 0 ? 2 : 1)
+                    && playableAfterClear(board, groups, settled, attempt == 0 ? 7 : 5)) return board;
             if (groups.isEmpty() && hint(board, false) != null) return board;
         }
         // Reserve a pair and a separated donor. Fill around them without creating triples.
@@ -114,12 +117,16 @@ final class ClassicRules {
         return board;
     }
 
-    private static boolean playableAfterClear(int[][] board, List<BoardRules.Cell> group, int[][] settled) {
+    private static boolean playableAfterClear(int[][] board, List<List<BoardRules.Cell>> groups,
+                                              int[][] settled, int maxGroup) {
         for (int x = 0; x < WIDTH; x++) System.arraycopy(board[x], 0, settled[x], 0, HEIGHT);
         // Four or more leave a power at the first cell, with the same match color.
-        for (int i = group.size() >= 4 ? 1 : 0; i < group.size(); i++) {
-            var cell = group.get(i);
-            settled[cell.x()][cell.y()] = BoardRules.EMPTY;
+        for (List<BoardRules.Cell> group : groups) {
+            if (group.size() > maxGroup) return false;
+            for (int i = group.size() >= 4 ? 1 : 0; i < group.size(); i++) {
+                var cell = group.get(i);
+                settled[cell.x()][cell.y()] = BoardRules.EMPTY;
+            }
         }
         for (int[] column : settled) {
             int write = HEIGHT;

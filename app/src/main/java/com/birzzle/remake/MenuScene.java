@@ -6,24 +6,23 @@ public class MenuScene extends Scene {
     private static final String PLIST_BG_A = "Images/main_menu/main_bg_a_RETINA.plist";
     private static final String PLIST_BG_B = "Images/main_menu/main_bg_b_RETINA.plist";
 
-    private Region sky, grass, treesA, treesB, sign, title, option, rank;
-    private Region btnClassic, btnPandora, btnIce, btnGreen;
-    private static final Ui.Box CLASSIC = new Ui.Box(302, 400, 225, 95);
-    private static final Ui.Box PANDORA = new Ui.Box(302, 515, 225, 95);
-    private static final Ui.Box FROST = new Ui.Box(302, 628, 225, 95);
-    private static final Ui.Box CANOPY = new Ui.Box(300, 732, 227, 95);
-    private static final Ui.Box OPTIONS = new Ui.Box(33, 818, 106, 106);
-    private static final Ui.Box RANK = new Ui.Box(160, 845, 119, 115);
+    private Region sky, grass, foreground, treesA, treesB, sign, title, rays;
+    private static final float TILT = -0.08726646f;
+    private static final float COS = (float) Math.cos(TILT), SIN = (float) Math.sin(TILT);
+    private static final float BOARD_X = 425, BOARD_Y = 597;
+    // The first four hit targets are in the sign's local coordinate system.
+    private static final Ui.Box[] TARGETS = {
+            new Ui.Box(-132, -206, 264, 112), new Ui.Box(-132, -93, 264, 112),
+            new Ui.Box(-132, 20, 264, 112), new Ui.Box(-132, 133, 264, 135),
+            new Ui.Box(12, 791, 131, 144), new Ui.Box(144, 788, 131, 151)
+    };
+    private static final Ui.Box[] MODES = {TARGETS[0], TARGETS[1], TARGETS[2], TARGETS[3]};
+    private static final Ui.Box[] FOOTER = {TARGETS[4], TARGETS[5]};
+    private final Region[] up = new Region[TARGETS.length], down = new Region[TARGETS.length];
     private final Region[] birds = new Region[8];
     private static final float[][] BIRD_POS = {
-            {178, 320, 1.00f},
-            {113, 462, 1.00f},
-            {190, 575, 1.00f},
-            {77, 628, 1.00f},
-            {196, 649, 1.00f},
-            {127, 729, 1.00f},
-            {225, 729, 1.00f},
-            {566, 901, 1.00f},
+            {180, 342}, {136, 490}, {192, 593}, {84, 630},
+            {207, 680}, {134, 763}, {242, 751}, {566, 906}
     };
     private static final String[] BIRD_FRAMES = {
             "main_cha_white@2x.png", "main_cha_blue@2x.png", "main_cha_pink@2x.png",
@@ -48,15 +47,22 @@ public class MenuScene extends Scene {
         grass = assets.get(PLIST_BG_B, "main_bg_b@2x.png");
         sign = assets.get(PLIST_MENU, "main_menu_bg@2x.png");
         title = assets.get(PLIST_MENU, "main_title@2x.png");
-        option = assets.get(PLIST_MENU, "main_option@2x.png");
-        rank = assets.get(PLIST_MENU, "main_rank@2x.png");
-        btnClassic = assets.get(PLIST_BUTTONS, "main_menu_classic@2x.png");
-        btnPandora = assets.get(PLIST_BUTTONS, "main_menu_pandora@2x.png");
-        btnIce = assets.get(PLIST_BUTTONS, "main_menu_icebreak@2x.png");
-        btnGreen = assets.texture("Images/main_menu/main_menu_greenplanet_RETINA.png");
+        foreground = assets.get(PLIST_BG_B, "main_bg_a@2x.png");
+        rays = assets.get(PLIST_MENU, "main_bg_light@2x.png");
+        bindButton(0, PLIST_BUTTONS, "main_menu_classic");
+        bindButton(1, PLIST_BUTTONS, "main_menu_pandora");
+        bindButton(2, PLIST_BUTTONS, "main_menu_icebreak");
+        up[3] = down[3] = assets.texture("Images/main_menu/main_menu_greenplanet_RETINA.png");
+        bindButton(4, PLIST_MENU, "main_option");
+        bindButton(5, PLIST_MENU, "main_rank");
         for (int i = 0; i < birds.length; i++) {
             birds[i] = assets.get(PLIST_MENU, BIRD_FRAMES[i]);
         }
+    }
+
+    private void bindButton(int index, String plist, String name) {
+        up[index] = assets.get(plist, name + "@2x.png");
+        down[index] = assets.get(plist, name + "_push@2x.png");
     }
 
     @Override
@@ -66,37 +72,52 @@ public class MenuScene extends Scene {
 
     @Override
     public void draw(Gfx g) {
-        if (sky != null) g.draw(sky, 0, 0, 640, 760, 1f);
-        if (grass != null) g.draw(grass, 0, 632, 640, 328, 1f);
-        if (treesA != null) g.draw(treesA, 0, 0, 276, 568, 1f);
-        if (treesA != null) g.draw(treesA, 364, 0, 276, 568, 1f, true, false);
-        if (treesB != null) g.draw(treesB, 280, 0, 360, 306, 1f);
-        if (treesB != null) g.draw(treesB, 280, 654, 360, 306, 1f, false, true);
-
-        if (title != null) {
-            g.draw(title, 60, 70 + (float) Math.sin(mTime * 1.1) * 4, 536, 181, 1f);
+        g.draw(sky, 0, 0, 640, 760, 1);
+        g.setAdditive(true);
+        for (int i = 0; i < 10; i++) {
+            g.rotated(rays, 320, 468, 54, 1040, i * 0.31415927f + mTime * 0.045f, 0.94f, 1, 1, 1);
         }
-        if (sign != null) g.draw(sign, 219, 290, 380, 551, 1f);
-        drawButton(g, btnClassic, CLASSIC);
-        drawButton(g, btnPandora, PANDORA);
-        drawButton(g, btnIce, FROST);
-        drawButton(g, btnGreen, CANOPY);
-        drawButton(g, option, OPTIONS);
-        g.draw(rank, RANK.x(), RANK.y(), RANK.w(), RANK.w(), 1f);
-        for (int i = 0; i < birds.length; i++) {
-            if (birds[i] == null) continue;
-            float bob = (float) Math.sin(mTime * 2.0 + i * 0.9) * 6f;
-            g.drawCentered(birds[i], BIRD_POS[i][0], BIRD_POS[i][1] + bob, BIRD_POS[i][2], 1f);
+        g.setAdditive(false);
+        g.draw(treesA, 0, 0, 276, 568, 1);
+        g.draw(treesB, 280, 0, 360, 306, 1);
+        g.drawCentered(title, 320, 156 + (float) Math.sin(mTime * 1.1) * 3, 1, 1);
+        for (int i = 0; i < 7; i++) {
+            if (i == 5) g.draw(grass, 0, 558, 640, 328, 1);
+            float bob = (float) Math.sin(mTime * 2 + i * 0.9) * (i < 4 ? 4 : 2);
+            g.drawCentered(birds[i], BIRD_POS[i][0], BIRD_POS[i][1] + bob, 1, 1);
         }
-    }
-
-    private void drawButton(Gfx g, Region sprite, Ui.Box box) {
-        g.draw(sprite, box.x(), box.y(), box.w(), box.h(), 1f);
+        g.rotated(sign, BOARD_X - 12, BOARD_Y - 14, 416, 560, TILT, 1, 1, 1, 1);
+        for (int i = 0; i < 4; i++) {
+            Ui.Box box = TARGETS[i];
+            boolean held = pressed(box);
+            Region r = held ? down[i] : up[i];
+            if (r == null) continue;
+            float y = box.y() + box.h() / 2;
+            float scale = i == 3 ? (held ? 1.04f : 1.11f) : 1;
+            g.rotated(r, BOARD_X - SIN * y, BOARD_Y + COS * y, r.w * scale, r.h * scale,
+                    TILT, 1, 1, 1, 1);
+        }
+        g.draw(foreground, 0, 796, 640, 164, 1);
+        for (int i = 4; i < TARGETS.length; i++) {
+            Ui.Box box = TARGETS[i];
+            Region r = pressed(box) ? down[i] : up[i];
+            if (r != null) g.draw(r, box.x() + (box.w() - r.w) / 2, box.y() + (box.h() - r.h) / 2,
+                    r.w, r.h, 1);
+        }
+        g.drawCentered(birds[7], BIRD_POS[7][0], BIRD_POS[7][1], 1, 1);
     }
 
     @Override
     public Scene onTouch(int action, float x, float y) {
-        int button = tap(action, x, y, CLASSIC, PANDORA, FROST, CANOPY, OPTIONS, RANK);
+        // Keep the footer in screen space even when a finger crosses onto the sign.
+        float dx = x - BOARD_X, dy = y - BOARD_Y;
+        int button;
+        if (x < 275 && y >= 788) {
+            button = tap(action, x, y, FOOTER);
+            if (button >= 0) button += 4;
+        } else {
+            button = tap(action, COS * dx + SIN * dy, COS * dy - SIN * dx, MODES);
+        }
         if (button < 0) return null;
         Audio.sfx("buttonclick.ogg");
         return switch (button) {

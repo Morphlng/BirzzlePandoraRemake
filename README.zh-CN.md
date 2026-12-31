@@ -59,6 +59,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ### 验证与签名
 
 `./gradlew checkBoardRules lintDebug assembleDebug` 运行规则回归、Android lint 和调试构建。
+运行 `./gradlew check test lintDebug lintRelease assembleDebug assembleRelease` 可验证两个构建版本。
+也可以在 Android Studio 中运行 `GameRegressionTest`，检查菜单交互、Classic 场景和棋盘规则。
 如需签名 release，设置 `BIRZZLE_KEYSTORE`、`BIRZZLE_STORE_PASSWORD`、`BIRZZLE_KEY_ALIAS`、
 `BIRZZLE_KEY_PASSWORD`，再运行 `./gradlew assembleRelease`。未设置时生成未签名包。
 CI 只在仓库变量 `BIRZZLE_DISTRIBUTABLE_ASSETS` 为 `true` 时上传 APK，
@@ -105,7 +107,9 @@ app/src/main/java/com/birzzle/remake/
 ├─ Assets.java           图集 / 纹理缓存
 ├─ Region.java           单个精灵帧（uv + 原始尺寸）
 ├─ Scene.java            enter / update / draw / onTouch
-├─ MenuScene.java        主菜单
+├─ MenuScene.java        主菜单与倾斜按钮的触控区域
+├─ PauseMenu.java        Classic 暂停及存档入口
+├─ ClassicMotion.java    消除数量、关卡标题和进度条动画
 ├─ BoardRules.java       可测试的棋盘规则、提示与道具效果
 ├─ ClassicRules.java     Classic 开局、投掷提示、难度与计分
 ├─ ClassicSave.java      Classic 暂停存档和恢复
@@ -137,7 +141,7 @@ docs/screenshots/              README 用图
 
 ## Roadmap
 
-1. **Classic** 从棋盘内有空隙的一侧抓取小鸟，拖到其他列上方。首次上榜前新开一局，跟着星星拖动发光的小鸟，按住时星星会停在建议落点。三只同色相连后，趁抖动追加同色鸟可以生成道具。暂停菜单提供玩法帮助和保存退出，重新进入 Classic 可继续上局。
+1. **Classic** 小鸟的上下左右只要有一个相邻空格就能抓取。首次上榜前，沿虚线把发光的小鸟拖到星星处。拖到另一列时，金色角框显示预计落点。遇到红叉时可改抓带角标的小鸟。三只同色相连后，趁抖动追加同色鸟可以生成道具。新局直接开始，读档时点 **CONTINUE** 继续上局。暂停菜单提供玩法帮助和保存退出。
 2. **Pandora** 已接通六格收集，每集满一轮升一级。每枚字母 1 金币，每轮再奖 5 金币，结果保存后可重开或回菜单。
 3. **模式及特殊棋子** Frost Waves 用 90 秒清完三波冰层。Canopy 用 90 秒消除至少 45 枚棋子且覆盖至少 5 种颜色。4、5、6、7 枚以上的连通组分别生成火鸟、横扫、棱镜和涡流。Canopy 荆棘可由相邻消除或范围效果移除。
 4. **外围与表现** 已接入本地金币、分模式排行、音效与震动开关（持久化）和原版素材风格的 OPTIONS（SETTINGS / ABOUT）。登录、SNS、内购与主题商店已移除。Pandora 有独立结算页，消除加入白色放射粒子。
