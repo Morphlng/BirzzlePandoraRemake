@@ -9,11 +9,15 @@ final class ClassicRules {
     static final int HEIGHT = 9;
     static final float RESCUE_SECONDS = 4f;
     static final int SAFE_SPACES = 6;
-    static final float COMBO_SECONDS = 2.5f;
+    // Time from the previous award to the next match, excluding its own countdown.
+    static final float COMBO_SECONDS = 1.7f;
+    static final float MATCH_SECONDS = 0.85f;
+    static final int OPENING_ROWS = 3;
     private static final int[] PALETTE = {0, 1, 2, 3, 5, 7, 4, 6};
-    private static final int[] GOALS = {14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74};
+    private static final int[] GROUP_GOALS = {14, 20, 26, 32, 38, 44, 50, 56, 62, 68, 74};
     // Ease into each new color on odd levels. Increase pressure once the palette is familiar.
-    private static final float[] INTERVALS = {0, 12, 11.5f, 10, 9.5f, 8, 7.5f, 6, 5.5f, 4.75f, 4.25f};
+    static final float FIRST_PREVIEW_HOLD = 14.8f;
+    private static final float[] INTERVALS = {0, 10.2f, 11.5f, 10, 9.5f, 8, 7.5f, 6, 5.5f, 4.75f, 4.25f};
 
     private ClassicRules() {}
 
@@ -35,19 +39,62 @@ final class ClassicRules {
     }
 
     static int goal(int level) {
-        return level > GOALS.length ? 80 : GOALS[level - 1];
+        return switch (level) {
+            case 1 -> 50;
+            case 2, 3 -> 60;
+            default -> groupGoal(level);
+        };
+    }
+
+    // The recordings cover levels 1–3. Preserve later group-based tuning.
+    static int progress(int level, int birds, int groups) {
+        return level <= 3 ? birds : groups;
+    }
+
+    private static int groupGoal(int level) {
+        return level > GROUP_GOALS.length ? 80 : GROUP_GOALS[level - 1];
+    }
+
+    static int migrateProgress(int level, int groups) {
+        if (level > 3) return groups;
+        return Math.min(goal(level), Math.round(groups * (float) goal(level) / groupGoal(level)));
     }
 
     static float dropInterval(int level) {
         return level > INTERVALS.length ? 4f : INTERVALS[level - 1];
     }
 
-    static int points(int size) {
-        return 100 * (2 + (size - 3) * (size - 2) / 2);
+    static int points(int size, int chain) {
+        int unit = 100 * (chain + 1);
+        // The two recorded openings show 5+4+4 at link 3 and 6+7 at link 2.
+        return switch (size) {
+            case 3 -> unit;
+            case 4 -> 2 * unit;
+            case 5 -> 4 * unit;
+            case 6 -> 7 * unit;
+            case 7 -> 12 * unit;
+            default -> legacyPoints(size, chain);
+        };
+    }
+
+    static int legacyPoints(int size, int chain) {
+        return 100 * (2 + (size - 3) * (size - 2) / 2) * Math.min(10, chain);
+    }
+
+    static BoardRules.Cell anchor(List<BoardRules.Cell> group) {
+        BoardRules.Cell anchor = group.get(0);
+        if (group.size() <= 7) {
+            for (var cell : group) {
+                if (cell.y() < anchor.y() || (cell.y() == anchor.y() && cell.x() > anchor.x())) {
+                    anchor = cell;
+                }
+            }
+        }
+        return anchor;
     }
 
     static int refillBelow(int level) {
-        return Math.min(30, 23 + level);
+        return level <= 3 ? WIDTH * OPENING_ROWS : Math.min(30, 23 + level);
     }
 
     static boolean critical(int empty) { return empty < SAFE_SPACES; }
@@ -87,10 +134,10 @@ final class ClassicRules {
         for (int attempt = 0; attempt < 12; attempt++) {
             for (int[] column : board) {
                 Arrays.fill(column, BoardRules.EMPTY);
-                for (int y = HEIGHT - 4; y < HEIGHT; y++) column[y] = nextColor(random, 1);
+                for (int y = HEIGHT - OPENING_ROWS; y < HEIGHT; y++) column[y] = nextColor(random, 1);
             }
             var groups = BoardRules.matches(board);
-            // Let the player cause the first pop. With four even rows, a scoring
+            // Let the player cause the first pop. With even rows, a scoring
             // throw must make its match where the bird lands.
             // Accept a naturally rolled big opener once. Later rolls still favor a quick start.
             if (!guided && !groups.isEmpty() && groups.size() <= (attempt == 0 ? 2 : 1)
@@ -99,7 +146,7 @@ final class ClassicRules {
         }
         // Reserve a pair and a separated donor. Fill around them without creating triples.
         for (int[] column : board) Arrays.fill(column, BoardRules.EMPTY);
-        int top = HEIGHT - 4;
+        int top = HEIGHT - OPENING_ROWS;
         int pair = random.nextInt(WIDTH - 1);
         int donor = (pair + 3 + random.nextInt(WIDTH - 4)) % WIDTH;
         board[pair][top] = board[pair + 1][top] = board[donor][top] = nextColor(random, 1);
@@ -120,12 +167,12 @@ final class ClassicRules {
     private static boolean playableAfterClear(int[][] board, List<List<BoardRules.Cell>> groups,
                                               int[][] settled, int maxGroup) {
         for (int x = 0; x < WIDTH; x++) System.arraycopy(board[x], 0, settled[x], 0, HEIGHT);
-        // Four or more leave a power at the first cell, with the same match color.
+        // Preserve the same anchor and color as the live merge.
         for (List<BoardRules.Cell> group : groups) {
             if (group.size() > maxGroup) return false;
-            for (int i = group.size() >= 4 ? 1 : 0; i < group.size(); i++) {
-                var cell = group.get(i);
-                settled[cell.x()][cell.y()] = BoardRules.EMPTY;
+            var survivor = group.size() >= 4 ? anchor(group) : null;
+            for (var cell : group) {
+                if (!cell.equals(survivor)) settled[cell.x()][cell.y()] = BoardRules.EMPTY;
             }
         }
         for (int[] column : settled) {

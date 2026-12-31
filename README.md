@@ -31,7 +31,7 @@ Acceptance on a physical 64-bit-only phone and the target tablet is pending.
 |---|---|
 | GLES2 renderer, 640×960 canvas, atlas and audio loading | Implemented |
 | Classic stack danger and Pandora's 2:00 active-play clock | Implemented |
-| Pick any unblocked bird and throw it onto another stack, connected clears, manual combos and group-paced level pressure | Implemented |
+| Pick any unblocked bird and throw it onto another stack, connected clears, manual combos and level progression | Implemented |
 | Pandora six-slot collection, levels and coin results | Implemented |
 | Frost Waves ice objectives and Canopy growth objectives | Implemented |
 | Bomb, Firebird, Lightning, Blackhole (original item sprites, matched to activate) and Canopy brambles | Implemented |
@@ -171,9 +171,12 @@ the `delete-comment` skill. That is a cadence, not a rule (ADR 0001). Open refac
 
 ## Known differences from the original
 
-- Classic starts with four colors on four rows. Groups advance the level, sparse boards refill
-  from below and timed preview rows start at level two. Bright birds show the next drop
-  for the current board. Dim birds will skip that drop. A full column remains playable.
+- Classic starts with four colors on three rows. Levels 1–3 count birds in clears. Later levels
+  still count groups. See [ADR 0012](docs/adr/0012-classic-recordings.md) for replay evidence.
+  Sparse boards refill from below and timed preview rows start at level two. On a settled
+  board, bright birds show the next drop. Dim birds skip that drop. Full columns retain
+  their preview birds. Restart Game in Pause starts a fresh run with one press. Choosing
+  New Game from the saved-game screen still asks for confirmation.
   Five or fewer free cells start a four-second rescue period. See [ADR 0011](docs/adr/0011-classic-play.md)
   for the current tuning and its limitations.
 - The new challenges, collection progression, power effects and profile screens use original designs.

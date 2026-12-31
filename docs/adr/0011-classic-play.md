@@ -1,6 +1,6 @@
 # 0011 — Classic opening, pressure, pause checkpoints and rendering
 
-- **Status** Accepted for playtesting
+- **Status** Partially superseded by [0012](0012-classic-recordings.md) for Classic opening, scoring, timing, presentation and saves.
 
 ## Context
 

@@ -30,14 +30,12 @@ final class Ui {
     private final Region[] caps = new Region['Z' - ' ' + 1];
     private final float[] advances = new float[caps.length];
     private final Region[] corners = new Region[4];
-    private final Region[] displayDigits = new Region[10];
-    private final Region levelWord, startWord, birdsWord;
     final Region feather;
 
     Ui(Region white) {
         this.white = white;
         int cols = 16, width = cols * GLYPH_WIDTH, glyphHeight = 6 * GLYPH_HEIGHT;
-        int height = 576 + 5 * 36;
+        int height = 372 + 5 * 36;
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -62,27 +60,12 @@ final class Ui {
         paint.setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD));
         paint.setTextSize(28);
         for (int i = 0; i < caps.length; i++) {
-            int x = i % 12 * 32, y = 576 + i / 12 * 36;
+            int x = i % 12 * 32, y = 372 + i / 12 * 36;
             String letter = Character.toString((char) (' ' + i));
             advances[i] = paint.measureText(letter) + 0.6f;
             canvas.drawText(letter, x + 16, y + 28, paint);
             caps[i] = atlasRegion(texture[0], x, y, 32, 36, width, height);
         }
-        paint.setTextSize(65);
-        for (int i = 0; i < displayDigits.length; i++) {
-            int x = (i % 5) * 54, y = 274 + i / 5 * 78;
-            canvas.drawText(Integer.toString(i), x + 27, y + 62, paint);
-            displayDigits[i] = atlasRegion(texture[0], x, y, 54, 78, width, height);
-        }
-        paint.setTextSize(54);
-        canvas.drawText("LEVEL", 96, 488, paint);
-        canvas.drawText("START!", 120, 558, paint);
-        levelWord = atlasRegion(texture[0], 0, 432, 192, 70, width, height);
-        startWord = atlasRegion(texture[0], 0, 502, 240, 70, width, height);
-        paint.setTextSkewX(-0.16f);
-        paint.setTextSize(46);
-        canvas.drawText("BIRDS!", 284, 481, paint);
-        birdsWord = atlasRegion(texture[0], 196, 430, 186, 68, width, height);
         Path plume = new Path();
         plume.moveTo(288, 365);
         plume.cubicTo(308, 350, 292, 314, 352, 291);
@@ -119,44 +102,6 @@ final class Ui {
         region.u1 = (x + w - 0.5f) / width;
         region.v1 = (y + h - 0.5f) / height;
         return region;
-    }
-
-    void title(Gfx g, String level, float y, float flip) {
-        if (flip < 0.01f) return;
-        float start = 320 - (level == null ? 0 : Math.min(4, level.length()) * 20);
-        for (int pass = 0; pass < 2; pass++) {
-            float cy = y + (pass == 0 ? 3 : 0);
-            int color = pass == 0 ? 0x052724 : level == null ? 0xffffff : 0xffdd70;
-            if (level == null) {
-                tint(g, startWord, 200, cy - 35 * flip, 240, 70 * flip, color, 1);
-            } else {
-                tint(g, levelWord, start - 96, cy - 35 * flip, 192, 70 * flip, color, 1);
-                float step = Math.min(40f, 160f / level.length());
-                for (int i = 0; i < level.length(); i++) {
-                    tint(g, displayDigits[level.charAt(i) - '0'], start + 88 + i * step,
-                            cy - 35 * flip, step * 1.2f, 70 * flip, color, 1);
-                }
-            }
-        }
-    }
-
-    void birdCount(Gfx g, int count, float x, float y, float size, float alpha) {
-        float start = x - (count < 10 ? 108 : 128) * size;
-        for (int pass = 0; pass < 6; pass++) {
-            float dx = (pass == 1 ? -3 : pass == 2 ? 3 : 0) * size;
-            float dy = (pass == 0 ? 6 : pass == 3 ? -3 : pass == 4 ? 3 : 0) * size;
-            int color = pass == 0 ? 0x39192c : pass == 5 ? 0x1267bd : 0xffef88;
-            float left = start + dx;
-            if (count >= 10) {
-                tint(g, displayDigits[count / 10], left, y + dy - 47 * size,
-                        58 * size, 84 * size, color, alpha);
-                left += 41 * size;
-            }
-            tint(g, displayDigits[count % 10], left, y + dy - 47 * size,
-                    58 * size, 84 * size, color, alpha);
-            tint(g, birdsWord, left + 46 * size, y + dy - 27 * size,
-                    174 * size, 64 * size, color, alpha);
-        }
     }
 
     void block(Gfx g, float x, float y, float w, float h, int color, float alpha) {

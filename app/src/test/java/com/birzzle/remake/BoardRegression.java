@@ -49,18 +49,22 @@ final class BoardRegression {
     private static void classicPlay() {
         check(ClassicRules.colors(1) == 4 && ClassicRules.colors(2) == 4
                 && ClassicRules.colors(3) == 5 && ClassicRules.colors(20) == 8, "level palettes");
-        check(ClassicRules.goal(1) == 14 && ClassicRules.dropInterval(1) == 0
-                && ClassicRules.dropInterval(2) == 12 && ClassicRules.dropInterval(12) == 4,
+        check(ClassicRules.goal(1) == 50 && ClassicRules.goal(2) == 60 && ClassicRules.goal(3) == 60 && ClassicRules.dropInterval(1) == 0
+                && ClassicRules.dropInterval(2) == 10.2f && ClassicRules.dropInterval(12) == 4,
                 "untimed opening and bounded late pressure");
-        for (int level = 3; level <= 20; level++) {
+        // Level two runs its clock during matches. Later levels still time idle play.
+        check(ClassicRules.dropInterval(3) == 11.5f && ClassicRules.goal(3) >= ClassicRules.goal(2),
+                "keep the existing level-three idle interval");
+        for (int level = 4; level <= 20; level++) {
             float acceleration = ClassicRules.dropInterval(level - 1) - ClassicRules.dropInterval(level);
-            check(acceleration >= 0 && ClassicRules.goal(level) >= ClassicRules.goal(level - 1),
+            check(acceleration >= 0 && (level == 4 || ClassicRules.goal(level) >= ClassicRules.goal(level - 1)),
                     "progressive difficulty");
             if (ClassicRules.colors(level) > ClassicRules.colors(level - 1)) {
                 check(acceleration <= 0.5f, "moderate acceleration on new colors");
             }
         }
-        check(ClassicRules.points(3) == 200 && ClassicRules.points(5) > 2 * ClassicRules.points(3),
+        check(ClassicRules.points(3, 1) == 200 && ClassicRules.points(4, 1) == 400
+                && ClassicRules.points(5, 1) > ClassicRules.points(4, 1),
                 "reward growing a group");
         check(!ClassicRules.warning(54) && !ClassicRules.critical(6) && ClassicRules.critical(5),
                 "room is measured across columns");
@@ -75,7 +79,7 @@ final class BoardRegression {
             int[][] board = ClassicRules.opening(random, false);
             int palette = 0;
             for (int[] column : board) {
-                check(column.length == 9 && column[4] == -1 && column[5] >= 0, "four rows at start");
+                check(column.length == 9 && column[5] == -1 && column[6] >= 0, "three rows at start");
                 for (int tile : column) if (tile >= 0) palette |= 1 << tile;
             }
             check(Integer.bitCount(palette) <= 4, "opening palette");
@@ -164,7 +168,7 @@ final class BoardRegression {
         int[][] board = ClassicRules.opening(new Random(14), false);
         board[3][7] = BoardRules.Power.tileFor(7, 7);
         ClassicSave save = new ClassicSave(board, new int[]{1, 2, 3, 4, 5, 2, 3},
-                3, 19, 14700, 78, 5, 3, 123.25, 1.4f, 2, 0, 1, 0, true, 0, 0, java.util.List.of(new ClassicSave.Throw(1, 5, 3)), 0x12345678abcdef12L, true);
+                3, 19, 14700, 78, 5, 3, 123.25, 1.4f, 2, 0, 1, 0, true, 0, 0, java.util.List.of(new ClassicSave.Throw(1, 6, 3)), 0x12345678abcdef12L, true);
         String data = save.encode();
         ClassicSave restored = ClassicSave.decode(data);
         check(restored != null && restored.encode().equals(data)
@@ -175,14 +179,20 @@ final class BoardRegression {
         System.arraycopy(bytes, 0, v2, 0, countOffset);
         System.arraycopy(bytes, countOffset + 1, v2, countOffset, v2.length - countOffset);
         v2[0] = 2;
-        check(ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(v2)).encode().equals(data),
-                "v2 saves still resume");
+        ClassicSave v2Save = ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(v2));
+        check(v2Save.progress() == 44 && v2Save.score() == save.score()
+                && v2Save.throwsInFlight().equals(save.throwsInFlight()), "v2 preserves progress fraction");
+        byte[] v3 = bytes.clone();
+        v3[0] = 3;
+        var migrated = ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(v3));
+        check(migrated.encode().equals(v2Save.encode())
+                && ClassicSave.decode(migrated.encode()).progress() == 44, "migrate group progress once");
         byte[] legacy = java.util.Arrays.copyOf(v2, v2.length - Long.BYTES - 1);
         legacy[0] = 1;
         ClassicSave old = ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(legacy));
         check(old != null && old.playedClear() && old.score() == save.score()
                 && java.util.Arrays.deepEquals(old.board(), board), "v1 saves still resume");
-        bytes[0] = 4;
+        bytes[0] = 5;
         check(ClassicSave.decode(java.util.Base64.getEncoder().encodeToString(bytes)) == null,
                 "unknown save layout is rejected");
         check(ClassicSave.decode(null) == null && ClassicSave.decode("!") == null

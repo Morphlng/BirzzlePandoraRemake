@@ -20,6 +20,7 @@ the last sweep, and `.agents/skills/delete-comment` is the sweep.
 | [0009](0009-playability-objectives-and-settlement.md) | Shared board rules, objectives and local settlement |
 | [0010](0010-classic-parity-and-options.md) | Classic 7×9, free drag/drop and options |
 | [0011](0011-classic-play.md) | Classic opening, pressure, pause checkpoints and rendering |
+| [0012](0012-classic-recordings.md) | Classic recording comparison and replay fixtures |
 
 ## Writing one
 

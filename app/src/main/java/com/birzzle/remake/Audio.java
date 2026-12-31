@@ -45,7 +45,9 @@ final class Audio {
             if (status == 0) readySamples.add(id);
         });
         for (String name : new String[]{"buttonclick.ogg", "pausebuttonclick.ogg", "Bird_remove.ogg",
-                "Bird_add.ogg", "Bird_bounce.ogg", "pandora_box_remove.ogg", "pandora_up.ogg",
+                "Bird_add.ogg", "Bird_bounce.ogg", "Bird_droped.ogg",
+                "Bird_remove(2).ogg", "Bird_removeitem.ogg", "item_starbomb.ogg",
+                "tree_drop.ogg", "item_blackhole.ogg", "pandora_box_remove.ogg", "pandora_up.ogg",
                 "pandora_alert.ogg", "Bird_vibration.ogg", "item_lighting.ogg", "item_firebomb.ogg",
                 "event_alert.ogg", "event_rouletteChange.ogg"}) {
             loadSample(name);
@@ -66,11 +68,6 @@ final class Audio {
 
     static void sfx(String name) {
         playEffect(name, 0.75f, 1f);
-    }
-
-    static void clearSound(int chain) {
-        // Reuse the existing chirp, with one small pitch step per chain.
-        playEffect("Bird_remove.ogg", 0.74f, 1f + Math.min(5, Math.max(0, chain - 1)) * 0.045f);
     }
 
     private static void playEffect(String name, float volume, float rate) {

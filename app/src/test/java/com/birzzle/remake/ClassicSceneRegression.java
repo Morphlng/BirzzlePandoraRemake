@@ -21,6 +21,13 @@ public final class ClassicSceneRegression {
     };
 
     public static void main(String[] args) {
+        recordedClassic();
+        recordedBursts();
+        linkedFire();
+        rowContacts();
+        previewClock();
+        levelDuringCascade();
+        heldGap();
         menuNavigation();
         pauseNavigation();
         openingRoundTrips();
@@ -36,6 +43,10 @@ public final class ClassicSceneRegression {
         matchTiming();
         replaceTriple();
         comboTiming();
+        queuedComboDuringFire();
+        gravityDuringFire();
+        gravityDuringVortex();
+        mixedOpeningCombo();
         queuedThrow(3);
         queuedThrow(4);
         dragThroughClear();
@@ -52,6 +63,7 @@ public final class ClassicSceneRegression {
         retryWhenBackgrounded();
         failedEditsStayUncommitted();
         restartDuringWrite();
+        restartMotion();
         failedSettlement();
         System.out.println("Classic scene input, checkpoint, rescue and settlement checks passed.");
     }
@@ -127,6 +139,248 @@ public final class ClassicSceneRegression {
         int[][] board = BoardRules.read(7, 9, (x, y) -> y < 5 ? BoardRules.EMPTY : (x + 2 * y) % 6);
         board[3][5] = 7;
         return board;
+    }
+
+    private static PandoraScene recording(Disk disk, int level, int progress, int score, String... rows) {
+        return recordingWithChain(disk, level, progress, score, 0, rows);
+    }
+
+    private static PandoraScene recordingWithChain(Disk disk, int level, int progress, int score, int chain,
+                                                    String... rows) {
+        int[][] board = BoardRules.read(7, 9, (x, y) -> {
+            if (y < 9 - rows.length) return BoardRules.EMPTY;
+            char c = rows[y + rows.length - 9].charAt(x);
+            return switch (c) {
+                case '-' -> BoardRules.EMPTY;
+                case 'E' -> BoardRules.Power.tileFor(2, 4);
+                case 'S' -> BoardRules.Power.tileFor(0, 5);
+                case 'B' -> BoardRules.Power.tileFor(0, 4);
+                case 'P' -> BoardRules.Power.tileFor(3, 4);
+                default -> c - '0';
+            };
+        });
+        var run = new ClassicSave(board, new int[]{1, 3, 2, 2, 3, 0, 1}, level, progress, score,
+                0, chain, chain, 0, 0, 0, 0, 0, 0, ClassicRules.hasMatch(board), 0, 0, List.of(), 345L, false);
+        check(disk.open().saveClassic(run).join(), "recording fixture");
+        return disk.resume();
+    }
+
+    private static void recordedClassic() {
+        // Classic-target 105.4 s. Orange from column 1 lands above the glowing orange in 6.
+        var disk = new Disk();
+        var scene = recording(disk, 3, 0, 42100,
+                "-----E2", "2----13", "2--1-01", "0-03012", "2332310");
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(0), y(5));
+        scene.onTouch(MotionEvent.ACTION_UP, x(5), y(3));
+        advance(scene, 65);
+        scene.suspend();
+        var blast = disk.open().savedClassic();
+        check(blast.score() == 42900 && blast.removed() == 5 && blast.progress() == 5,
+                "orange blast: score=" + blast.score() + ", removed=" + blast.removed()
+                        + ", progress=" + blast.progress());
+        check(blast.board()[5][6] == 0 && blast.board()[6][6] == 1 && blast.board()[4][7] == 0,
+                "retain both birds below the burst and the left blue");
+        scene.onBack();
+        advance(scene, 45);
+        scene.suspend();
+        check(disk.open().savedClassic().refills() == 1, "one bottom row after 22 falls to 17");
+
+        // 113.4–116.9 s. Side pickup under an orange, then an L-shaped green four.
+        scene = recording(disk, 3, 0, 42900,
+                "-----0-", "2--1-01", "0--3012", "2332310", "0201221");
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(0), y(6));
+        scene.onTouch(MotionEvent.ACTION_MOVE, x(2), y(3));
+        scene.onTouch(MotionEvent.ACTION_UP, x(5), y(3));
+        advance(scene, 108);
+        scene.suspend();
+        var triple = disk.open().savedClassic();
+        check(triple.score() == 43100 && triple.board()[0][6] == 2 && triple.refills() == 0,
+                "side lift, source gravity and no refill at 21");
+        scene.onBack();
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(3), y(5));
+        scene.onTouch(MotionEvent.ACTION_UP, x(5), y(5));
+        advance(scene, 62);
+        scene.suspend();
+        var four = disk.open().savedClassic();
+        check(four.board()[6][5] == BoardRules.Power.tileFor(1, 4) && four.board()[5][7] == -1,
+                "merge into column seven above the orange");
+        check(four.score() == 43700 && four.maxCombo() == 2 && four.progress() == 7,
+                "200 then 600 for a linked four");
+
+        // Two independent fours. The topmost row wins, with a rightward tie at 30 s.
+        scene = recording(disk, 1, 0, 800, "13---3-", "13---11", "003--20", "3213211", "0322302");
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(5), y(4));
+        scene.onTouch(MotionEvent.ACTION_UP, x(2), y(5));
+        advance(scene, 65);
+        scene.suspend();
+        var pink = disk.open().savedClassic();
+        check(pink.score() == 1200 && pink.board()[1][5] == BoardRules.Power.tileFor(3, 4),
+                "10.6 s: pink four falls onto the blue in column two");
+        scene = recording(disk, 1, 0, 2700, "-----2-", "----21-", "0322302", "2003123", "1231032");
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(5), y(4));
+        scene.onTouch(MotionEvent.ACTION_UP, x(3), y(5));
+        advance(scene, 65);
+        scene.suspend();
+        var orange = disk.open().savedClassic();
+        check(orange.score() == 3100 && orange.board()[4][5] == BoardRules.Power.tileFor(2, 4),
+                "30.8 s: orange four merges above the pink in column five");
+
+        // 3.82–5.0 s. Both triples shake together before the two 300 labels appear.
+        scene = recording(disk, 1, 0, 0, "1221003", "1323011", "0031120");
+        advance(scene, 48);
+        scene.suspend();
+        check(disk.open().savedClassic().score() == 0, "automatic triples have anticipation");
+        scene.onBack();
+        advance(scene, 22);
+        scene.suspend();
+        var pair = disk.open().savedClassic();
+        check(pair.score() == 600 && pair.progress() == 6 && pair.maxCombo() == 2,
+                "two simultaneous triples at the same rate");
+    }
+
+    private static void recordedBursts() {
+        var disk = new Disk();
+        var pink = recordingWithChain(disk, 1, 0, 1900, 2,
+                "3P---2-", "32--21-", "0322302", "2003123");
+        advance(pink, 65);
+        pink.suspend();
+        var saved = disk.open().savedClassic();
+        check(saved.score() == 2700 && saved.removed() == 4, "25.5 s: two 400 awards");
+        var orange = recordingWithChain(disk, 1, 0, 3300, 1,
+                "----2--", "----2--", "----E1-", "----30-", "-3-3123", "1231032", "0123201");
+        advance(orange, 65);
+        orange.suspend();
+        saved = disk.open().savedClassic();
+        check(saved.score() == 4800 && saved.removed() == 6, "38.7 s: five 300 awards");
+    }
+
+    private static void linkedFire() {
+        for (int hz : new int[]{30, 60, 120}) {
+            var disk = new Disk();
+            var scene = recording(disk, 1, 18, 3700,
+                    "----1--", "2---1--", "1S-E3B-", "2321131", "0323010");
+            scene.onTouch(MotionEvent.ACTION_DOWN, x(3), y(6));
+            scene.onTouch(MotionEvent.ACTION_UP, x(2), y(5));
+            for (int i = 0; i < hz * 1.4; i++) scene.update(1f / hz, 1d / hz);
+            check(scene.clearStart(2, 6) == 0 && scene.clearStart(1, 7) > 0.18f
+                    && scene.clearStart(1, 6) > 0.2f && scene.clearStart(0, 8) > 1.5f,
+                    "31.83 s: star, diagonal, relay, charred birds at " + hz);
+            scene.suspend();
+            var during = disk.open().savedClassic();
+            check(during.score() == 5500 && during.removed() == 9 && during.board()[5][6] == 200,
+                    "34.2 s: two sets of 900, untouched blue star at " + hz + " " + during);
+            var resumed = disk.resume();
+            scene.onBack();
+            for (var play : new PandoraScene[]{scene, resumed}) {
+                for (int i = 0; i < hz * 2; i++) play.update(1f / hz, 1d / hz);
+                play.suspend();
+                check(disk.open().savedClassic().score() == 5500, "no double fire award " + hz);
+            }
+            var blue = recordingWithChain(disk, 1, 0, 5900, 1,
+                    "-----0-", "-----0-", "-----B-", "2---33-", "1---11-", "31-3232", "02-2131");
+            for (int i = 0; i < hz * 1.16; i++) blue.update(1f / hz, 1d / hz);
+            check(blue.clearStart(5, 4) == 0 && blue.clearStart(5, 5) < blue.clearStart(4, 5),
+                    "51.73 s: adjacent before diagonal at " + hz);
+            blue.suspend();
+            check(disk.open().savedClassic().score() == 7100, "blue star awards four 300s");
+        }
+    }
+
+    private static void rowContacts() {
+        // 121.43 s. The three pink previews split. The green four lands first.
+        String[] rows = {"2------", "1-----2", "2-----0", "10--2-3",
+                "31--1-1", "03-3201", "1132132", "3202303"};
+        int[][] board = BoardRules.read(7, 9, (x, y) -> y == 0 || rows[y - 1].charAt(x) == '-'
+                ? BoardRules.EMPTY : rows[y - 1].charAt(x) - '0');
+        for (int hz : new int[]{30, 60, 120}) {
+            var disk = new Disk();
+            var scene = nearDrop(disk, board, new int[]{3, 3, 3, 2, 1, 1, 1});
+            for (int i = 0; i < hz * 0.24; i++) scene.update(1f / hz, 1d / hz);
+            scene.suspend();
+            check(disk.open().savedClassic().grace() == 0, "no unsupported pink match");
+            scene.onBack();
+            for (int i = 0; i < hz * 1.1; i++) scene.update(1f / hz, 1d / hz);
+            check(scene.clearStart(2, 6) > scene.clearStart(5, 5), "offset the two counts " + hz);
+            scene.suspend();
+            var saved = disk.open().savedClassic();
+            check(saved.removed() == 8 && saved.score() == 1200 && saved.board()[0][0] == 3,
+                    "two independent fours at " + hz + " " + saved);
+            scene.onBack();
+            for (int i = 0; i < hz * 2; i++) scene.update(1f / hz, 1d / hz);
+            scene.suspend();
+            saved = disk.open().savedClassic();
+            check(saved.score() == 2200 && saved.removed() == 14 && saved.dropTimer() > 3,
+                    "124.6 s: two more triples, next row clock kept running");
+        }
+    }
+
+    private static void previewClock() {
+        var disk = new Disk();
+        var scene = recording(disk, 1, 47, 5500, "1------", "0------", "0------",
+                "0113021", "2321032", "3210321", "2103210", "1032103");
+        advance(scene, 180);
+        scene.suspend();
+        var after = disk.open().savedClassic();
+        check(after.level() == 2 && after.dropTimer() < -12, "level two lead-in saved");
+        scene = disk.resume();
+        advance(scene, 22 * 60);
+        scene.suspend();
+        var before = disk.open().savedClassic();
+        check(before.dropTimer() > 8 && before.dropTimer() < 10.2f, "lead-in resumes");
+        scene.onBack();
+        advance(scene, 120);
+        scene.suspend();
+        var dropped = disk.open().savedClassic();
+        check(dropped.dropTimer() < 1 && dropped.nextRowSeed() != before.nextRowSeed(),
+                "first preview drops after roughly 25 seconds");
+    }
+
+    private static void levelDuringCascade() {
+        for (int checkpoint : new int[]{48, 65, 104}) {
+            var disk = new Disk();
+            var scene = recording(disk, 1, 47, 5500, "1------", "0------", "0------",
+                    "0113021", "2321032", "3210321", "2103210", "1032103");
+            advance(scene, checkpoint);
+            scene.suspend();
+            var resumed = disk.resume();
+            scene.onBack();
+            for (var play : new PandoraScene[]{scene, resumed}) {
+                advance(play, 153 - checkpoint);
+                play.suspend();
+                var saved = disk.open().savedClassic();
+                check(saved.score() == 6000 && saved.level() == 2 && saved.progress() == 3
+                                && saved.chain() == 2 && saved.removed() == 6,
+                        "carry cascade into next level exactly once at frame " + checkpoint + " " + saved);
+            }
+        }
+    }
+
+    private static void heldGap() {
+        var canceled = new Disk();
+        var held = recording(canceled, 3, 0, 42900,
+                "-----0-", "2--1-01", "0--3012", "2332310", "0201221");
+        var initial = canceled.open().savedClassic().board();
+        held.onTouch(MotionEvent.ACTION_DOWN, x(0), y(6));
+        held.onTouch(MotionEvent.ACTION_MOVE, x(3), y(3));
+        advance(held, 25);
+        held.onTouch(MotionEvent.ACTION_CANCEL, 0, 0);
+        advance(held, 25);
+        held.suspend();
+        check(Arrays.deepEquals(initial, canceled.open().savedClassic().board()),
+                "cancel returns the stack without a throw");
+
+        var disk = new Disk();
+        var scene = recording(disk, 3, 0, 42900,
+                "-----0-", "2--1-01", "0--3012", "2332310", "0201221");
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(0), y(6));
+        scene.onTouch(MotionEvent.ACTION_MOVE, x(3), y(3));
+        advance(scene, 25);
+        scene.onTouch(MotionEvent.ACTION_UP, x(5), y(3));
+        // The orange above the blue is already at row 6 on the release frame.
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(0), y(6));
+        scene.onTouch(MotionEvent.ACTION_UP, x(2), y(4));
+        scene.suspend();
+        check(disk.open().savedClassic().board()[2][6] == 2, "source closes while held");
     }
 
     private static void sampledDrag() {
@@ -225,7 +479,7 @@ public final class ClassicSceneRegression {
                 scene.onBack();
                 advance(scene, 100);
                 scene.suspend();
-                check(disk.open().savedClassic().score() == ClassicRules.points(4), "award extended match");
+                check(disk.open().savedClassic().score() == ClassicRules.points(4, 1), "award extended match");
             }
         }
     }
@@ -276,9 +530,103 @@ public final class ClassicSceneRegression {
             advance(scene, 54);
             scene.suspend();
             var second = disk.open().savedClassic();
-            check(second.score() == (inTime ? 600 : 400) && second.maxCombo() == (inTime ? 2 : 1),
+            check(second.score() == (inTime ? 500 : 400) && second.maxCombo() == (inTime ? 2 : 1),
                     "combo determined at release across resume, inTime=" + inTime + ", score=" + second.score());
         }
+    }
+
+    // A variation on the 31.83 s relay. Column four loses three supports early.
+    // Column one still has two burnt birds. The last column is ready for a six.
+    private static PandoraScene fireWithThrow(Disk disk, int hz) {
+        var scene = recording(disk, 1, 0, 0, "---46--", "2--71--", "1SE53-6", "2321136", "0323010");
+        for (int i = 0; i < hz * 1.65; i++) scene.update(1f / hz, 1d / hz);
+        return scene;
+    }
+
+    private static void queuedComboDuringFire() {
+        for (int hz : new int[]{30, 60, 120}) {
+            var disk = new Disk();
+            var scene = fireWithThrow(disk, hz);
+            scene.onTouch(MotionEvent.ACTION_DOWN, x(4), y(4));
+            scene.onTouch(MotionEvent.ACTION_UP, x(6), y(5));
+            scene.suspend();
+            var saved = disk.open().savedClassic();
+            check(saved.score() == 2400 && saved.throwsInFlight().size() == 1,
+                    "release during fire before compaction " + saved);
+            var reloaded = disk.resume();
+            scene.onBack();
+            for (var play : new PandoraScene[]{scene, reloaded}) {
+                for (int i = 0; i < 3 * hz; i++) play.update(1f / hz, 1d / hz);
+                play.suspend();
+                var after = disk.open().savedClassic();
+                check(after.score() == 2800 && after.maxCombo() == 3 && after.throwsInFlight().isEmpty(),
+                        "queued triple retains the fire combo at " + hz + " Hz, got " + after.score());
+            }
+        }
+    }
+
+    private static void gravityDuringFire() {
+        for (int hz : new int[]{30, 60, 120}) {
+            var disk = new Disk();
+            var scene = fireWithThrow(disk, hz);
+            // Pick up by rendered position, before the last charred cells disappear.
+            scene.onTouch(MotionEvent.ACTION_DOWN, x(3), y(7));
+            scene.onTouch(MotionEvent.ACTION_UP, x(1), y(6));
+            scene.onTouch(MotionEvent.ACTION_DOWN, x(0), y(5));
+            scene.onTouch(MotionEvent.ACTION_UP, x(1), y(5));
+            scene.suspend();
+            var moves = disk.open().savedClassic().throwsInFlight();
+            check(moves.equals(List.of(new ClassicSave.Throw(3, 7, 1), new ClassicSave.Throw(0, 7, 1))),
+                    "early support removal and delayed burn tracked independently at " + hz + " " + moves);
+
+            scene = fireWithThrow(disk, hz);
+            scene.onTouch(MotionEvent.ACTION_DOWN, x(4), y(6));
+            scene.onTouch(MotionEvent.ACTION_MOVE, x(5), y(3));
+            scene.onTouch(MotionEvent.ACTION_UP, x(5), y(3));
+            for (int i = 0; i < hz / 4; i++) scene.update(1f / hz, 1d / hz);
+            scene.onTouch(MotionEvent.ACTION_DOWN, x(4), y(5));
+            scene.onTouch(MotionEvent.ACTION_UP, x(6), y(5));
+            scene.suspend();
+            moves = disk.open().savedClassic().throwsInFlight();
+            check(moves.equals(List.of(new ClassicSave.Throw(4, 6, 5), new ClassicSave.Throw(4, 4, 6))),
+                    "queued release leaves no floating stack at " + hz + " " + moves);
+        }
+    }
+
+    private static void gravityDuringVortex() {
+        var disk = new Disk();
+        int[][] board = BoardRules.read(7, 9, (x, y) ->
+                x > 1 || y < 2 ? BoardRules.EMPTY : (x + 2 * y) % 6);
+        board[0][6] = board[0][7] = 7;
+        board[0][8] = BoardRules.Power.tileFor(7, 7);
+        disk.seed(board, true);
+        var scene = disk.resume();
+        // Even the latest inward spiral ends by 1.83 s. The effect lasts 2.52 s.
+        advance(scene, 207);
+        scene.onTouch(MotionEvent.ACTION_DOWN, x(1), y(8));
+        scene.onTouch(MotionEvent.ACTION_UP, x(3), y(2));
+        scene.suspend();
+        var saved = disk.open().savedClassic();
+        check(saved.removed() == 13 && saved.throwsInFlight().equals(List.of(new ClassicSave.Throw(1, 8, 3))),
+                "survivor falls through vanished vortex cells before the backdrop fades " + saved);
+    }
+
+    private static void mixedOpeningCombo() {
+        // target_gameplay 8.17–11.73 s. Five blues, four blues, four oranges,
+        // followed by the orange triple made by the falling columns.
+        var disk = new Disk();
+        var scene = recording(disk, 1, 0, 0, "2022102", "1010002", "0002322");
+        advance(scene, 65);
+        scene.suspend();
+        var first = disk.open().savedClassic();
+        check(first.score() == 3200 && first.chain() == 3
+                        && first.board()[1][8] == BoardRules.Power.tileFor(0, 5),
+                "count all three groups and keep fire in column two " + first);
+        scene.onBack();
+        advance(scene, 80);
+        scene.suspend();
+        var next = disk.open().savedClassic();
+        check(next.score() == 3700 && next.maxCombo() == 4, "fourth link is worth 500 " + next);
     }
 
     private static void openingRoundTrips() {
@@ -292,10 +640,12 @@ public final class ClassicSceneRegression {
             original.suspend();
             var restored = disk.resume();
             original.onBack();
-            advance(original, 480);
+            // Seed 59 reaches another refill near 8 s. Compare through the
+            // same full opening window used by openingPacing.
+            advance(original, 720);
             original.suspend();
             var expected = disk.open().savedClassic();
-            advance(restored, 480);
+            advance(restored, 720);
             restored.suspend();
             var actual = disk.open().savedClassic();
             check(actual != null && expected != null && !actual.resolving() && !expected.resolving()
@@ -314,19 +664,20 @@ public final class ClassicSceneRegression {
             if (ranked) rankPlayer(store);
             scene.enter(NO_TEXTURES, store);
             int frames = 0;
-            while (frames < (ranked ? 480 : 600) && scene.classicTip() == null) {
+            // Each automatic triple now spends 0.85 s shaking. Seed 410 chains six clears.
+            while (frames < (ranked ? 720 : 600) && scene.classicTip() == null) {
                 advance(scene, 1);
                 frames++;
             }
             latestHint = Math.max(latestHint, frames);
             scene.suspend();
             var first = disk.open().savedClassic();
-            check(!first.resolving() && first.level() == 1, "bounded opening before player input " + seed);
+            check(!first.resolving() && first.level() == 1, "bounded opening before player input " + seed + " " + first);
             for (int[] column : first.board()) for (int tile : column) {
                 if (tile >= BoardRules.POWER && BoardRules.Power.of(tile).ordinal() >= 2) large++;
             }
             if (first.score() > 0) automatic++;
-            if (first.progress() > 1 || first.level() > 1) multiple++;
+            if (first.maxCombo() > 1 || first.level() > 1) multiple++;
             if (ClassicRules.hint(first.board(), false) != null) direct++;
             else check(ClassicRules.hint(first.board(), true) != null, "playable settled opening " + seed);
             peakScore = Math.max(peakScore, first.score());
@@ -433,14 +784,14 @@ public final class ClassicSceneRegression {
         var disk = new Disk();
         disk.seed(board, true);
         var scene = disk.resume();
-        advance(scene, size >= 4 ? 59 : 14);
+        advance(scene, 65);
         scene.onTouch(MotionEvent.ACTION_DOWN, x(3), y(4));
         scene.onTouch(MotionEvent.ACTION_MOVE, x(0), y(2));
         scene.onTouch(MotionEvent.ACTION_UP, x(0), y(2));
         scene.suspend();
         var checkpoint = disk.open().savedClassic();
         check(checkpoint.throwsInFlight().equals(List.of(new ClassicSave.Throw(3, 4, 0))), "throw into clearing full column");
-        check(checkpoint.score() == ClassicRules.points(size), "award the group before compaction");
+        check(checkpoint.score() == ClassicRules.points(size, 1), "award the group before compaction");
         var reloaded = disk.resume();
         scene.onBack();
         advance(scene, 120);
@@ -466,7 +817,7 @@ public final class ClassicSceneRegression {
             var disk = new Disk();
             disk.seed(board, true);
             var scene = disk.resume();
-            advance(scene, 59);
+            advance(scene, 65);
             scene.onTouch(MotionEvent.ACTION_DOWN, x(3), y(4));
             scene.onTouch(MotionEvent.ACTION_UP, x(0), y(0));
             scene.onTouch(MotionEvent.ACTION_DOWN, x(4), y(4));
@@ -480,7 +831,7 @@ public final class ClassicSceneRegression {
                     "release as soon as the power column compacts at " + hz);
             check(after.board()[6][3] == 6 && after.board()[4][4] == BoardRules.EMPTY,
                     "retain a second drag started during the clear at " + hz);
-            check(after.score() == 300 && after.board()[0][3] == BoardRules.Power.tileFor(6, 4),
+            check(after.score() == 400 && after.board()[0][3] == BoardRules.Power.tileFor(6, 4),
                     "preserve the newly formed power and score");
         }
     }
@@ -494,7 +845,7 @@ public final class ClassicSceneRegression {
             var disk = new Disk();
             disk.seed(board, true);
             var scene = disk.resume();
-            advance(scene, 59);
+            advance(scene, 65);
             // All four releases arrive before one render. Only three slots will open.
             for (int src : new int[]{3, 4, 5, 6}) {
                 scene.onTouch(MotionEvent.ACTION_DOWN, x(src), y(4));
@@ -509,7 +860,7 @@ public final class ClassicSceneRegression {
                 for (int i = 0; i < hz / 5; i++) play.update(1f / hz, 1d / hz);
                 play.suspend();
                 var end = disk.open().savedClassic();
-                check(end.throwsInFlight().isEmpty() && end.score() == 300, "drain batch once");
+                check(end.throwsInFlight().isEmpty() && end.score() == 400, "drain batch once");
                 check(end.board()[0][3] == BoardRules.Power.tileFor(6, 4), "leave room for power");
                 for (int src = 3; src <= 5; src++) {
                     check(end.board()[0][5 - src] == board[src][4]
@@ -530,7 +881,7 @@ public final class ClassicSceneRegression {
         var disk = new Disk();
         disk.seed(board, true);
         var scene = disk.resume();
-        advance(scene, 14);
+        advance(scene, 65);
         scene.onTouch(MotionEvent.ACTION_DOWN, x(3), y(4));
         scene.onTouch(MotionEvent.ACTION_UP, x(0), y(1));
         advance(scene, 12);
@@ -541,7 +892,7 @@ public final class ClassicSceneRegression {
         advance(scene, 120);
         scene.suspend();
         var settled = disk.open().savedClassic();
-        check(settled.throwsInFlight().isEmpty() && settled.board()[0][4] == 6 && settled.score() == 600
+        check(settled.throwsInFlight().isEmpty() && settled.board()[0][4] == 6 && settled.score() == 500
                 && settled.maxCombo() == 2, "finish cascade then commit throw once");
     }
 
@@ -554,7 +905,7 @@ public final class ClassicSceneRegression {
         var disk = new Disk();
         disk.seed(board, true);
         var scene = disk.resume();
-        advance(scene, 14);
+        advance(scene, 65);
         for (int src : new int[]{1, 3}) {
             scene.onTouch(MotionEvent.ACTION_DOWN, x(src), y(4));
             scene.onTouch(MotionEvent.ACTION_UP, x(6), y(1));
@@ -562,10 +913,10 @@ public final class ClassicSceneRegression {
         scene.suspend();
         check(disk.open().savedClassic().throwsInFlight().size() == 2, "both birds released");
         scene = disk.resume();
-        advance(scene, 60);
+        advance(scene, 130);
         scene.suspend();
         var after = disk.open().savedClassic();
-        check(after.score() == 600 && after.removed() == 6 && after.throwsInFlight().isEmpty(),
+        check(after.score() == 500 && after.removed() == 6 && after.throwsInFlight().isEmpty(),
                 "cascade wins and consumes one queued source");
         check(after.board()[6][3] == 6 && after.board()[6][2] == BoardRules.EMPTY
                 && after.board()[1][4] == BoardRules.EMPTY, "reclaim consumed reservation");
@@ -578,10 +929,10 @@ public final class ClassicSceneRegression {
         disk.seed(BoardRules.read(7, 9, (x, y) ->
                 y < 6 ? BoardRules.EMPTY : rows[y - 6].charAt(x) - '0'), true);
         var scene = disk.resume();
-        advance(scene, 59);
+        advance(scene, 65);
         scene.suspend();
         var saved = disk.open().savedClassic();
-        check(saved.progress() == 2 && saved.score() == ClassicRules.points(6) + ClassicRules.points(7),
+        check(saved.progress() == 13 && saved.score() == 5700 && saved.maxCombo() == 2,
                 "score the simultaneous six and seven separately in one wave");
         int pink = 0, green = 0;
         for (int[] column : saved.board()) {
@@ -590,7 +941,9 @@ public final class ClassicSceneRegression {
                 if (tile == BoardRules.Power.tileFor(1, 7)) green++;
             }
         }
-        check(pink == 1 && green == 1, "retain both power birds in a checkpoint during the merge");
+        check(pink == 1 && green == 1 && saved.board()[1][8] == BoardRules.Power.tileFor(3, 6)
+                        && saved.board()[6][8] == BoardRules.Power.tileFor(1, 7),
+                "5.79 s: pink and green powers remain in columns two and seven");
     }
 
     private static void motionScenarios() {
@@ -609,8 +962,8 @@ public final class ClassicSceneRegression {
                 for (int i = 0; i < hz; i++) scene.update(1f / hz, 1d / hz);
                 scene.suspend();
                 ClassicSave result = disk.open().savedClassic();
-                check(result.score() == ClassicRules.points(n) && result.progress() == 1
-                        && result.board()[0][4] == BoardRules.Power.tileFor(7, n),
+                check(result.score() == ClassicRules.points(n, 1) && result.progress() == n
+                        && result.board()[n - 1][4] == BoardRules.Power.tileFor(7, n),
                         "one award and one power for " + n + " birds at " + hz);
             }
         }
@@ -622,7 +975,7 @@ public final class ClassicSceneRegression {
         board[6][5] = BoardRules.Power.tileFor(2, 5);
         disk.seed(board, true);
         var scene = disk.resume();
-        advance(scene, 65);
+        advance(scene, 80);
         scene.suspend();
         var mid = disk.open().savedClassic();
         check(mid.resolving() && mid.removed() == 28, "vortex is still playing after award");
@@ -631,13 +984,17 @@ public final class ClassicSceneRegression {
         scene.suspend();
         check(disk.open().savedClassic().score() == mid.score(), "delayed visuals never re-award");
         var motion = new ClassicMotion();
-        motion.reset(0.92f);
+        motion.reset(0.92f, 42100);
+        motion.rollScore(42900);
         motion.update(0.09f, 1);
         check(motion.progress() > 0.92f && motion.progress() < 1, "gauge interpolates");
         motion.update(0.10f, 1);
         check(motion.progress() == 1, "gauge fills");
         motion.update(0.016f, 0);
         check(motion.progress() == 0, "gauge resets");
+        check(motion.displayedScore() > 42100 && motion.displayedScore() < 42900, "roll HUD only");
+        motion.update(0.6f, 0);
+        check(motion.displayedScore() == 42900, "finish displaying award");
     }
 
     private static void overlappingPowers() {
@@ -647,10 +1004,10 @@ public final class ClassicSceneRegression {
         var disk = new Disk();
         disk.seed(board, true);
         var scene = disk.resume();
-        advance(scene, 14);
+        advance(scene, 65);
         scene.suspend();
         var saved = disk.open().savedClassic();
-        check(saved.removed() == 63 && saved.score() == 6200 && saved.progress() == 1,
+        check(saved.removed() == 63 && saved.score() == 6200 && saved.progress() == 63,
                 "each power target scores exactly once");
         for (int[] column : saved.board()) {
             for (int tile : column) check(tile == BoardRules.EMPTY, "power cascade clears every column");
@@ -659,7 +1016,7 @@ public final class ClassicSceneRegression {
 
     private static PandoraScene nearDrop(Disk disk, int[][] board, int[] preview) {
         var run = new ClassicSave(board, preview, 2, 0, 0, 0, 0, 0, 0, 0,
-                11.9f, 0, 0, 0, false, 0, 0, List.of(), 345L, false);
+                ClassicRules.dropInterval(2) - 0.1f, 0, 0, 0, false, 0, 0, List.of(), 345L, false);
         check(disk.open().saveClassic(run).join(), "seed incoming row");
         var scene = disk.resume();
         advance(scene, 1);
@@ -683,6 +1040,7 @@ public final class ClassicSceneRegression {
         advance(scene, 5);
         scene.suspend();
         var dropped = disk.open().savedClassic();
+        check(dropped.preview()[1] == 6, "full-column preview survives the next row");
         check(dropped.board()[0][0] == 7 && dropped.board()[1][0] == 0, "drop into newly opened slot");
 
         int skipped = 0;
@@ -820,9 +1178,11 @@ public final class ClassicSceneRegression {
         press(scene, PauseMenu.HELP);
         scene.onBack();
         check(!scene.samplesDrag(), "back from instructions returns to pause");
-        press(scene, PauseMenu.RESTART);
-        press(scene, ClassicUi.HELP);
-        check(!scene.samplesDrag(), "restart can be cancelled");
+        var restored = new PandoraScene(GameMode.CLASSIC, new Random(4));
+        restored.enter(NO_TEXTURES, disk.open());
+        press(restored, PauseMenu.NEW_GAME);
+        press(restored, ClassicUi.HELP);
+        check(!restored.samplesDrag() && disk.open().savedClassic() != null, "saved-game prompt can be cancelled");
         press(scene, PauseMenu.RESUME);
         check(scene.needsFrames() && scene.samplesDrag(), "resume wakes rendering and drag sampling");
     }
@@ -874,6 +1234,22 @@ public final class ClassicSceneRegression {
                 "checkpoint cannot persist a failed ranking");
     }
 
+    private static void restartMotion() {
+        for (int hz : new int[]{30, 60, 120}) {
+            var disk = new Disk();
+            var scene = startTriple(disk);
+            scene.onBack();
+            press(scene, PauseMenu.RESTART);
+            check(scene.needsFrames() && disk.open().savedClassic() == null, "single-tap restart");
+            for (int i = 0; i < hz * 2; i++) scene.update(1f / hz, 1d / hz);
+            check(!scene.samplesDrag() && scene.needsFrames(), "board still entering at two seconds");
+            for (int i = 0; i < hz / 4; i++) scene.update(1f / hz, 1d / hz);
+            check(scene.samplesDrag(), "play resumes after slide");
+            scene.suspend();
+            check(disk.open().savedClassic().score() == 0, "new run after one press");
+        }
+    }
+
     private static void restartDuringWrite() {
         var disk = new Disk();
         var scene = startTriple(disk);
@@ -882,7 +1258,6 @@ public final class ClassicSceneRegression {
         var saved = disk.open().savedClassic();
         disk.delayed = true;
         press(scene, PauseMenu.RESTART);
-        press(scene, ClassicUi.RESTART);
         scene.onBack();
         advance(scene, 5);
         check(disk.writes.size() == 1, "restart waits for deletion without queuing a new pause");

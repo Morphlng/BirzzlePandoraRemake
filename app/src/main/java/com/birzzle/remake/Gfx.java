@@ -25,6 +25,9 @@ public class Gfx {
     private final FloatBuffer mBuf;
     private final float[] vertices = new float[CAPACITY * 4 * STRIDE / Float.BYTES];
     private int cursor;
+    private float offsetY;
+
+    void setOffsetY(float y) { offsetY = y; }
     private final float[] mMvp = new float[16];
     private int mTex = -1;
 
@@ -175,7 +178,7 @@ public class Gfx {
     private void put(float x, float y, float u, float v, float r, float g, float b, float a) {
         int i = cursor;
         vertices[i] = x;
-        vertices[i + 1] = y;
+        vertices[i + 1] = y + offsetY;
         vertices[i + 2] = u;
         vertices[i + 3] = v;
         vertices[i + 4] = r;

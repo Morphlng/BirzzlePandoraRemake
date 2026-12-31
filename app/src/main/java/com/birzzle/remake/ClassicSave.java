@@ -15,7 +15,7 @@ record ClassicSave(int[][] board, int[] preview, int level, int progress, int sc
                    float pendingTime, List<Throw> throwsInFlight,
                    long nextRowSeed, boolean playedClear) {
     record Throw(int x, int y, int target) {}
-    private static final int VERSION = 3;
+    private static final int VERSION = 4;
 
     String encode() {
         var bytes = new ByteArrayOutputStream();
@@ -102,18 +102,30 @@ record ClassicSave(int[][] board, int[] preview, int level, int progress, int sc
             // Version 1 did not distinguish a settling row from a scored clear.
             long nextRowSeed = version == 1 ? java.util.Arrays.deepHashCode(board) : in.readLong();
             boolean playedClear = version == 1 ? resolving && chain > 0 : in.readBoolean();
+            if (level < 1 || progress < 0) return null;
+            // A scored but not yet compacted wave can add an entire board.
+            int maxProgress = version >= 4 && level <= 3
+                    ? ClassicRules.goal(level) - 1 + ClassicRules.WIDTH * ClassicRules.HEIGHT : 100;
+            if (progress > maxProgress) return null;
+            if (version < 4) {
+                progress = ClassicRules.migrateProgress(level, progress);
+                if (combo > 2.5f) return null;
+                combo = Math.min(combo, ClassicRules.COMBO_SECONDS);
+            }
             ClassicSave save = new ClassicSave(board, preview, level, progress, score, removed, maxCombo,
                     chain, elapsed, combo, drop, refill, refills, rescue, resolving, grace, pendingTime,
                     moves, nextRowSeed, playedClear);
-            if (in.available() != 0 || save.level < 1 || save.progress < 0 || save.progress > 100
+            if (in.available() != 0
                     || save.score < 0 || save.removed < 0 || save.chain < 0 || save.maxCombo < save.chain
                     || !Double.isFinite(save.elapsed) || save.elapsed < 0 || save.refills < 0
                     || !Float.isFinite(save.comboRemaining + save.dropTimer + save.refillTimer
                             + save.rescue + save.grace + save.pendingTime)) return null;
-            if (combo < 0 || combo > ClassicRules.COMBO_SECONDS || drop < 0 || drop > 12 || refill < 0 || refill > 0.24f
-                    || rescue < 0 || rescue > ClassicRules.RESCUE_SECONDS || grace < 0 || grace > 0.85f
+            // Only level two starts with a lead-in. Older checkpoints can still carry up to 12 s.
+            float earliest = level == 2 && version >= 4 ? -ClassicRules.FIRST_PREVIEW_HOLD : 0;
+            if (combo < 0 || combo > ClassicRules.COMBO_SECONDS || drop < earliest || drop > 12 || refill < 0 || refill > 0.24f
+                    || rescue < 0 || rescue > ClassicRules.RESCUE_SECONDS || grace < 0 || grace > ClassicRules.MATCH_SECONDS
                     || pendingTime < 0 || pendingTime > 3 || (playedClear && !resolving)
-                    || (grace > 0 && (resolving || !ClassicRules.hasMatch(board)))) return null;
+                    || (grace > 0 && ((version < 4 && resolving) || !ClassicRules.hasMatch(board)))) return null;
             return save;
         } catch (IOException | IllegalArgumentException badSave) {
             return null;
